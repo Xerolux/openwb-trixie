@@ -796,14 +796,15 @@ whiptail_patches_menu() {
     fi
 
     local selected
+    # Abbruch (ESC/Abbrechen) darf weder errexit noch den ERR-Trap auslösen
+    local rc=0
     selected=$(whiptail --title "Feature-Patches" \
         --cancel-button "Zurück" \
         --checklist "\n[*] = installiert    [ ] = verfügbar\n\nPatches werden nach OpenWB-Updates automatisch reapplied." \
         22 78 ${#patch_files[@]} \
         "${args[@]}" \
-        3>&1 1>&2 2>&3)
+        3>&1 1>&2 2>&3) || rc=$?
 
-    local rc=$?
     [ $rc -ne 0 ] && return 0
 
     # selected enthält IDs in Anführungszeichen, z.B.: "force-secondary-update" "no-reboot-on-update"
@@ -1002,14 +1003,15 @@ whiptail_legacy_wallbox_menu() {
     fi
 
     local selected
+    # Abbruch (ESC/Abbrechen) darf weder errexit noch den ERR-Trap auslösen
+    local rc=0
     selected=$(whiptail --title "Legacy Wallbox Module" \
         --cancel-button "Zurück" \
         --checklist "\n[*] = installiert    [ ] = verfügbar\n\nLegacy Wallbox-Module fuer openWB 2.x.\nDiese Module wurden aus evcc-Code abgeleitet und\nfuer openWB 2.x angepasst. Sie werden nach\nOpenWB-Updates automatisch reinstalliert.\n\nHINWEIS: Nicht auf echter Hardware getestet!" \
         20 78 ${#patch_files[@]} \
         "${args[@]}" \
-        3>&1 1>&2 2>&3)
+        3>&1 1>&2 2>&3) || rc=$?
 
-    local rc=$?
     [ $rc -ne 0 ] && return 0
 
     local sel_pids=()
@@ -1262,14 +1264,15 @@ whiptail_tools_menu() {
     fi
 
     local selected
+    # Abbruch (ESC/Abbrechen) darf weder errexit noch den ERR-Trap auslösen
+    local rc=0
     selected=$(whiptail --title "Tools" \
         --cancel-button "Zurück" \
         --checklist "\n[*] = installiert    [ ] = verfügbar\n\nLeertaste = Auswählen, Enter = Übernehmen" \
         22 78 ${#tool_files[@]} \
         "${args[@]}" \
-        3>&1 1>&2 2>&3)
+        3>&1 1>&2 2>&3) || rc=$?
 
-    local rc=$?
     [ $rc -ne 0 ] && return 0
 
     local sel_tids=()

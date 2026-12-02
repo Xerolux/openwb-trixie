@@ -69,6 +69,10 @@ whiptail_main_menu() {
     local sys_py sel
     sys_py=$(/usr/bin/python3 --version 2>&1 | awk '{print $2}')
 
+    # Abbruch (ESC/Abbrechen) darf weder errexit noch den ERR-Trap auslösen
+
+    local rc=0
+
     sel=$(whiptail --title "OpenWB · Debian Trixie Installer v${INSTALLER_VERSION}" \
         --cancel-button "Beenden" \
         --menu "\nWas möchtest du tun?\n\nBuild: ${BUILD_ID}" 24 78 8 \
@@ -80,9 +84,8 @@ whiptail_main_menu() {
         "6" "Diagnose-Archiv erstellen" \
         "7" "Diagnose anonymisieren + hochladen" \
         "8" "Beenden" \
-        3>&1 1>&2 2>&3)
+        3>&1 1>&2 2>&3) || rc=$?
 
-    local rc=$?
     [ $rc -ne 0 ] && echo "quit" && return
 
     _menu_choice_to_mode "$sel"
