@@ -44,7 +44,9 @@ ensure_whiptail() {
     if command -v whiptail >/dev/null 2>&1; then
         return 0
     fi
-    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y whiptail 2>/dev/null
+    # frisches Image: erst Paketlisten, dann installieren; schlägt es fehl -> Textmenü
+    sudo DEBIAN_FRONTEND=noninteractive apt-get -q update >/dev/null 2>&1 \
+        && sudo DEBIAN_FRONTEND=noninteractive apt-get -q -y install whiptail >/dev/null 2>&1
     command -v whiptail >/dev/null 2>&1
 }
 

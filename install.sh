@@ -1408,7 +1408,14 @@ ensure_repo() {
 
     if ! command -v git >/dev/null 2>&1; then
         log "Installiere git..."
-        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y git 2>/dev/null || true
+        # Ein frisches Image hat oft weder git noch Paketlisten. Ohne "apt-get update"
+        # scheitert "apt-get install git" - vorher wurde das mit "2>/dev/null || true"
+        # verschluckt und der Installer starb später beim Klonen.
+        if ! sudo DEBIAN_FRONTEND=noninteractive apt-get -q update \
+            || ! sudo DEBIAN_FRONTEND=noninteractive apt-get -q -y install git; then
+            log_error "git konnte nicht installiert werden - Paketquellen/Netzwerkverbindung prüfen"
+            exit 1
+        fi
     fi
 
     if [ -d "$REPO_DIR" ]; then
