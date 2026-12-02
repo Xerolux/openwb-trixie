@@ -261,12 +261,19 @@ ensure_free_space_mb() {
 # Hilfsfunktionen: System-Konfiguration
 # ============================================================================
 ensure_openwb_user() {
-    local user_groups
+    local user_groups home_existed=false
     if id "$OPENWB_USER" >/dev/null 2>&1; then
         log "Benutzer '$OPENWB_USER' existiert"
     else
         log "Erstelle Benutzer '$OPENWB_USER'..."
+        # Das Home-Verzeichnis existiert schon, wenn das Repo vorher dorthin geklont wurde.
+        [ -d "/home/$OPENWB_USER" ] && home_existed=true
         sudo useradd -m -s /bin/bash "$OPENWB_USER"
+        if $home_existed; then
+            # useradd überspringt dann die Skel-Dateien (.profile, .bashrc) -> nachtragen
+            sudo cp -rn /etc/skel/. "/home/$OPENWB_USER/" 2>/dev/null || true
+            sudo chown -R "$OPENWB_USER:$OPENWB_USER" "/home/$OPENWB_USER"
+        fi
     fi
     user_groups="$(id -nG "$OPENWB_USER" 2>/dev/null || true)"
     if ! printf '%s\n' "$user_groups" | grep -qw sudo; then
@@ -282,12 +289,23 @@ ensure_openwb_user() {
         sudo chmod 440 "$sudoers_file"
         log "NOPASSWD sudo für '$OPENWB_USER' eingerichtet"
     fi
-    if [ "$(id -u)" = "0" ] && [ ! -t 0 ] && [ ! -r /dev/tty ]; then
-        log_warning "Kein Terminal - überspringe Passwort-Setzung für '$OPENWB_USER'"
-    elif ! sudo passwd -S "$OPENWB_USER" 2>/dev/null | grep -q "P "; then
-        echo ""
-        log_warning "Bitte Passwort für Benutzer '$OPENWB_USER' vergeben:"
-        sudo passwd "$OPENWB_USER" < /dev/tty
+    if ! sudo passwd -S "$OPENWB_USER" 2>/dev/null | grep -q "P "; then
+        # Ein Terminal muss sich wirklich öffnen lassen: "/dev/tty" ist für root immer
+        # "lesbar", auch ohne steuerndes Terminal (nohup, ssh ohne -t) - vorher starb
+        # der Installer hier mit "passwd < /dev/tty".
+        local have_tty=false
+        if [ -t 0 ]; then
+            have_tty=true
+        elif ( : < /dev/tty ) 2>/dev/null; then
+            have_tty=true
+        fi
+        if $have_tty; then
+            echo ""
+            log_warning "Bitte Passwort für Benutzer '$OPENWB_USER' vergeben:"
+            sudo passwd "$OPENWB_USER" < /dev/tty
+        else
+            log_warning "Kein Terminal - Passwort für '$OPENWB_USER' nicht gesetzt. Später setzen mit: sudo passwd $OPENWB_USER"
+        fi
     fi
 }
 
