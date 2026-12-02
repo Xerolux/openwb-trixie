@@ -15,6 +15,9 @@
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Stand VOR dem Fix von Issue #14 (letzter main-Commit davor) als "veraltete" Version;
+# fest per Commit, damit der Test auch nach dem Merge auf main gültig bleibt.
+OLD_REF=c671d0fc8fcff6089dcc690e418755bc85c6270b
 WORK="$(mktemp -d /tmp/openwb-patch-test.XXXXXX)"
 # sudo im Sandkasten auf identity mappen
 mkdir -p "$WORK/bin"
@@ -44,7 +47,7 @@ for p in 08-legacy-wallbox-goe.sh 09-legacy-wallbox-keba.sh 10-legacy-wallbox-si
 
     # Bestand mit ALTEN Dateien (aus main) + altem Marker, wie frühere Versionen es hinterlassen haben
     mkdir -p "$DST"
-    git -C "$REPO_DIR" show "main:openwb_legacy_wallboxes_evcc_optimized/packages/modules/chargepoints/$PATCH_MODULE/config.py" > "$DST/config.py" 2>/dev/null \
+    git -C "$REPO_DIR" show "$OLD_REF:openwb_legacy_wallboxes_evcc_optimized/packages/modules/chargepoints/$PATCH_MODULE/config.py" > "$DST/config.py" 2>/dev/null \
         || printf 'old\n' > "$DST/config.py"
     echo "$PATCH_MARKER" >> "$DST/chargepoint_module.py"
     check "veraltete Datei erkannt: patch_check != 0" '! patch_check'

@@ -46,14 +46,17 @@ for m in legacy_goe_evcc legacy_keba_evcc legacy_simpleevse_evcc; do
     mkdir -p "modules/chargepoints/$m"
     cp "$SRC/$m/__init__.py" "$SRC/$m/config.py" "modules/chargepoints/$m/"
 done
-# die Version auf main, um den gemeldeten Fehler zu reproduzieren (solange sie ihn noch hat)
+# die Version VOR dem Fix, um den gemeldeten Fehler zu reproduzieren. Fest per Commit
+# referenziert (letzter Stand von main vor dem Fix), damit das auch nach dem Merge
+# auf main gültig bleibt; in einem flachen Clone ohne diesen Commit wird übersprungen.
+OLD_REF=c671d0fc8fcff6089dcc690e418755bc85c6270b
 mkdir -p modules/chargepoints/legacy_goe_evcc_old
 touch modules/chargepoints/legacy_goe_evcc_old/__init__.py
-if git -C "$REPO_DIR" cat-file -e main:openwb_legacy_wallboxes_evcc_optimized/packages/modules/chargepoints/legacy_goe_evcc/config.py 2>/dev/null; then
-    git -C "$REPO_DIR" show main:openwb_legacy_wallboxes_evcc_optimized/packages/modules/chargepoints/legacy_goe_evcc/config.py \
+if git -C "$REPO_DIR" cat-file -e "$OLD_REF:openwb_legacy_wallboxes_evcc_optimized/packages/modules/chargepoints/legacy_goe_evcc/config.py" 2>/dev/null; then
+    git -C "$REPO_DIR" show "$OLD_REF:openwb_legacy_wallboxes_evcc_optimized/packages/modules/chargepoints/legacy_goe_evcc/config.py" \
         > modules/chargepoints/legacy_goe_evcc_old/config.py
     if grep -q "configuration: LegacyGoEEvccConfiguration" modules/chargepoints/legacy_goe_evcc_old/config.py; then
-        HAVE_OLD=0   # main hat den Fix bereits
+        HAVE_OLD=0   # Referenz enthält den Fix bereits
     else
         HAVE_OLD=1
         sed -i 's/legacy_goe_evcc/legacy_goe_evcc_old/' modules/chargepoints/legacy_goe_evcc_old/config.py
@@ -63,7 +66,7 @@ else
 fi
 
 PYTHON="${OPENWB_SYSTEM_PYTHON:-/usr/bin/python3}"
-HAVE_OLD="$HAVE_OLD" "$PYTHON" - <<'PY'
+HAVE_OLD="$HAVE_OLD" OLD_REF="$OLD_REF" "$PYTHON" - <<'PY'
 import importlib
 import os
 import sys
@@ -105,7 +108,7 @@ MODULES = [
 ]
 
 if os.environ.get("HAVE_OLD") == "1":
-    print("### Vor dem Fix (main): Fehlerbild aus Issue #14")
+    print("### Vor dem Fix (Commit " + os.environ.get("OLD_REF", "?")[:7] + "): Fehlerbild aus Issue #14")
     old = importlib.import_module("modules.chargepoints.legacy_goe_evcc_old.config")
     cfg = dataclass_from_dict(old.LegacyGoEEvcc, payload("legacy_goe_evcc_old", MODULES[0][3]))
     check(type(cfg.configuration) is dict, "Konfiguration bleibt Dict (Ursache)")
