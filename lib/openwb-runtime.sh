@@ -421,19 +421,31 @@ ot_apply_enabled_patches() {
 }
 
 # ----------------------------------------------------------------------------
-# System-Anpassungen (unverändert aus früheren Versionen)
+# System-Anpassungen
 # ----------------------------------------------------------------------------
 
-# openWB startet in atreboot.sh nach Konfigurationsänderungen das System neu.
-ot_suppress_atreboot_reboot() {
+# Frühere Versionen dieses Repos haben openWBs automatische Neustarts in
+# atreboot.sh unterdrückt (openWB startet das System neu, wenn es config.txt,
+# den RAM-Disk-Eintrag in /etc/fstab oder seine Units geändert hat). Folge war,
+# dass solche Änderungen erst beim nächsten manuellen Reboot gegriffen haben -
+# für Nutzer wirkt es dann, als "passiert nichts". openWB darf sich wieder selbst
+# neu starten: eine vorhandene Unterdrückung wird hier einmal zurückgenommen.
+ot_restore_atreboot_reboots() {
     local f="$OT_OPENWB_DIR/runs/atreboot.sh"
     [ -f "$f" ] || return 0
-    if grep -q 'reboot suppressed by openwb-trixie' "$f"; then
+    if ! grep -q 'reboot suppressed by openwb-trixie' "$f"; then
         return 0
     fi
-    if ot_sudo sed -i 's/sudo reboot now/echo "reboot suppressed by openwb-trixie"/g' "$f"; then
-        ot_sudo chown "$OT_OPENWB_USER:$OT_OPENWB_USER" "$f" 2>/dev/null || true
-        ot_log "atreboot.sh: automatische Reboots unterdrückt"
+    if ot_as_openwb git -C "$OT_OPENWB_DIR" checkout -- runs/atreboot.sh 2>/dev/null \
+        && ! grep -q 'reboot suppressed by openwb-trixie' "$f"; then
+        ot_log "atreboot.sh: Unterdrückung der automatischen Neustarts zurückgenommen"
+        return 0
+    fi
+    # kein Git (oder checkout machen nichts): Original-Zeile direkt wiederherstellen
+    if ot_sudo sed -i 's/echo "reboot suppressed by openwb-trixie"/sudo reboot now/g' "$f"; then
+        ot_log "atreboot.sh: Unterdrückung zurückgenommen (ohne Git)"
+    else
+        ot_warn "atreboot.sh: Unterdrückung konnte nicht zurückgenommen werden"
     fi
 }
 
@@ -484,7 +496,7 @@ ot_main() {
     ot_log "Laufzeit-Checks vor openwb2 (openWB $(ot_as_openwb git -C "$OT_OPENWB_DIR" log -1 --format=%h 2>/dev/null || echo '?'))"
     ot_cleanup_legacy_venv || ot_warn "Bereinigung der alten venv-Installation fehlgeschlagen"
     ot_ensure_wheels || ot_warn "lokale Wheels konnten nicht bereitgestellt werden"
-    ot_suppress_atreboot_reboot || true
+    ot_restore_atreboot_reboots || true
     ot_ensure_mosquitto_local_unit || true
     # Patches fremder Herkunft: Fehler dürfen den Start nicht abbrechen
     (set +e; ot_apply_enabled_patches) || true

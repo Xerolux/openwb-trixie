@@ -99,7 +99,14 @@ zurück – jede Änderung an openWB-Dateien ist danach weg. Deshalb läuft
 2. Lokale Wheels bereitstellen – auch wenn openWB die `RPi.GPIO`-Version ändert oder ein
    Debian-Upgrade die Python-Version wechselt (dann wird neu gebaut)
 3. aktivierte Feature-Patches reapplizieren
-4. System-Anpassungen (atreboot-Reboots unterdrücken, native `mosquitto_local`-Unit)
+4. native `mosquitto_local`-Unit (Trixie-SysV-Problem)
+
+> **Automatische Neustarts von openWB sind erlaubt.** openWB startet das System selbst neu,
+> wenn es `config.txt`, den RAM-Disk-Eintrag in `/etc/fstab` oder seine Units geändert hat –
+> sonst würde so eine Änderung erst beim nächsten manuellen Reboot greifen und es wirkt, als
+> „passiert nichts“. Ältere Versionen dieses Installers hatten diese Neustarts unterdrückt;
+> der Boot-Service nimmt eine vorhandene Unterdrückung einmal zurück. Wer gezielt nach einem
+> openWB-Update keinen Neustart will, dafür ist der optionale Patch „Kein Reboot nach Update“ da.
 
 ```bash
 journalctl -u openwb-trixie-boot.service --no-pager     # Log

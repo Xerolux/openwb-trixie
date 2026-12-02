@@ -7,7 +7,9 @@
 #   2. Lokale Wheels für das openWB-eigenes venv bereitstellen (64-bit Pi)
 #   3. Aktivierte Feature-Patches reapplizieren (openWB setzt den Quellcode
 #      bei jedem Update mit "git checkout --force" zurück)
-#   4. System-Anpassungen (atreboot-Reboots, mosquitto_local-Unit)
+#   4. System-Anpassung (native mosquitto_local-Unit); eine von früheren
+#      Versionen eingetragene Unterdrückung von openWBs automatischen Neustarts
+#      in atreboot.sh wird einmalig zurückgenommen
 #
 # Die Logik steckt in lib/openwb-runtime.sh. Bevorzugt wird die Version aus
 # dem Repository (aktuell), sonst die Installationskopie in /opt/openwb-trixie.
