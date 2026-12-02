@@ -24,13 +24,17 @@ jobs:
           bash install.sh --help >/dev/null
           bash install.sh --status >/dev/null
           bash install.sh --diagnose >/dev/null
-          # Dry-Run darf nichts ändern (kein Benutzer, kein /opt, kein Reboot)
-          bash install.sh --install --non-interactive --dry-run >/dev/null
+          # Der Runner ist kein Debian Trixie: Installation muss verweigert werden,
+          # und zwar ohne etwas anzulegen.
+          if bash install.sh --install --non-interactive --dry-run >/tmp/dryrun.txt 2>&1; then
+            echo "FEHLER: Installation auf Nicht-Trixie durfte nicht durchlaufen"; exit 1
+          fi
+          grep -q "KEIN Debian Trixie" /tmp/dryrun.txt
           for p in /opt/openwb-trixie /opt/openwb-wheels /opt/openwb-patches; do
-            if [ -e "$p" ]; then echo "FEHLER: Dry-Run hat $p angelegt"; exit 1; fi
+            if [ -e "$p" ]; then echo "FEHLER: $p angelegt"; exit 1; fi
           done
           if id openwb >/dev/null 2>&1; then
-            echo "FEHLER: Dry-Run hat den Benutzer openwb angelegt"; exit 1
+            echo "FEHLER: Benutzer openwb angelegt"; exit 1
           fi
           # alte Optionen melden ihren Wegfall
           for opt in --python39 --python314; do
@@ -45,3 +49,34 @@ jobs:
       - name: Report matrix arch
         run: |
           echo "Simulated target architecture: ${{ matrix.arch }}"
+
+  # Der Dry-Run lässt sich nur auf Debian Trixie sinnvoll prüfen.
+  dry-run-trixie:
+    runs-on: ubuntu-latest
+    container: debian:13
+    steps:
+      - name: Tools im Container
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git curl ca-certificates python3
+          rm -rf /var/lib/apt/lists/*
+      - uses: actions/checkout@v4
+      - name: Dry-Run auf Debian Trixie
+        run: |
+          bash install.sh --install --non-interactive --dry-run > /tmp/dryrun.txt 2>&1
+          cat /tmp/dryrun.txt
+          for s in 1 2 3 4 5 6 7 8; do
+            grep -q "Schritt $s/8" /tmp/dryrun.txt
+          done
+          grep -q "System würde in 10 Sekunden neu gestartet" /tmp/dryrun.txt
+      - name: Dry-Run hat nichts geändert
+        run: |
+          for p in /opt/openwb-trixie /opt/openwb-wheels /opt/openwb-patches /var/www/html/openWB; do
+            if [ -e "$p" ]; then echo "FEHLER: $p angelegt"; exit 1; fi
+          done
+          if id openwb >/dev/null 2>&1; then
+            echo "FEHLER: Benutzer openwb angelegt"; exit 1
+          fi
+          if [ -n "$(git -C "$GITHUB_WORKSPACE" status --porcelain)" ]; then
+            echo "FEHLER: Dry-Run hat das Repository verändert"; git -C "$GITHUB_WORKSPACE" status; exit 1
+          fi
