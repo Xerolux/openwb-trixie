@@ -17,11 +17,24 @@ jobs:
         run: |
           bash -n install.sh
           bash -n lib/*.sh
+          bash -n openwb-trixie-boot.sh
+          bash -n openwb_post_update_hook.sh
       - name: CLI smoke tests
         run: |
           bash install.sh --help >/dev/null
           bash install.sh --status >/dev/null
           bash install.sh --diagnose >/dev/null
-          DRY_RUN=1 bash install.sh --venv --non-interactive >/dev/null || true
+          # Dry-Run darf nichts ändern (kein Benutzer, kein /opt, kein Reboot)
+          bash install.sh --install --non-interactive --dry-run >/dev/null
+          test ! -e /opt/openwb-trixie
+          test ! -e /opt/openwb-wheels
+          ! id openwb >/dev/null 2>&1
+          # alte Optionen melden ihren Wegfall
+          ! bash install.sh --python39 >/dev/null 2>&1
+          ! bash install.sh --python314 >/dev/null 2>&1
+      - name: Runtime library (Sandbox)
+        run: |
+          # Bibliothek ohne openWB-Installation: muss sauber "nichts zu tun" melden
+          OPENWB_DIR=/nonexistent bash openwb-trixie-boot.sh | grep -q "nichts zu tun"
       - name: Report matrix arch
         run: echo "Simulated target architecture: ${{ matrix.arch }}"

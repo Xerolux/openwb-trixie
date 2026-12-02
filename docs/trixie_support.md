@@ -1,5 +1,12 @@
 # openWB Trixie / Python 3.13+ Support
 
+> **Historisch (Stand Mai 2026).** Der hier beschriebene Weg – ein Fork von openWB/core
+> mit eigenem venv unter `/opt/openwb-venv` – ist überholt: openWB bringt seit
+> Dezember 2025 sein eigenes venv mit (`runs/run_python.sh`, `.venvs/`). Dieses Repo
+> legt deshalb kein eigenes venv mehr an; siehe [README](../README.md) und
+> [`lib/openwb-runtime.sh`](../lib/openwb-runtime.sh). Das Dokument bleibt als
+> Hintergrund, was damals warum nötig war.
+
 **Branch:** `feature/trixie-python313-support` auf [Xerolux/core](https://github.com/Xerolux/core/tree/feature/trixie-python313-support)
 **Server:** 192.168.178.32 (Debian Trixie 13.4, Python 3.13.5, KVM/AMD x86_64)
 **Status:** **Getestet und laeuft live — Full-Install ab nacktem Debian**

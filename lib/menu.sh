@@ -48,99 +48,84 @@ ensure_whiptail() {
     command -v whiptail >/dev/null 2>&1
 }
 
-whiptail_main_menu() {
-    local sys_py
-    sys_py=$(python3 --version 2>&1 | awk '{print $2}')
+# Menü-Auswahl -> MODE ("install", "patches", ...)
+_menu_choice_to_mode() {
+    case "$1" in
+        1)          echo "install" ;;
+        2)          echo "patches" ;;
+        3)          echo "legacy_wallbox" ;;
+        4)          echo "tools" ;;
+        5)          echo "status" ;;
+        6)          echo "diagnose" ;;
+        7)          echo "diagnose_upload" ;;
+        8|q|Q)      echo "quit" ;;
+        *)          echo "" ;;
+    esac
+}
 
-    local sel
+whiptail_main_menu() {
+    local sys_py sel
+    sys_py=$(/usr/bin/python3 --version 2>&1 | awk '{print $2}')
+
     sel=$(whiptail --title "OpenWB · Debian Trixie Installer v${INSTALLER_VERSION}" \
         --cancel-button "Beenden" \
-        --menu "\nInstallationsoption wählen:\n\nBuild: ${BUILD_ID}" 25 78 10 \
-        "1" "System-Python + venv       [EMPFOHLEN]  Python ${sys_py}" \
-        "2" "Python 3.9.25 kompilieren   [ORIGINAL]   ~30-60 Min" \
-        "3" "Python 3.14.4 + venv        [NEUESTE]    ~30-60 Min" \
-        "4" "Feature-Patches verwalten" \
-        "5" "Legacy Wallbox Module  !!EXPERIMENTAL!!" \
-        "6" "Tools installieren" \
-        "7" "Status anzeigen" \
-        "8" "Diagnose-Archiv erstellen" \
-        "9" "Diagnose anonymisieren + hochladen" \
-        "10" "Beenden" \
+        --menu "\nWas möchtest du tun?\n\nBuild: ${BUILD_ID}" 24 78 8 \
+        "1" "openWB installieren              System-Python ${sys_py}" \
+        "2" "Feature-Patches verwalten" \
+        "3" "Legacy Wallbox Module  !!EXPERIMENTAL!!" \
+        "4" "Tools installieren" \
+        "5" "Status anzeigen" \
+        "6" "Diagnose-Archiv erstellen" \
+        "7" "Diagnose anonymisieren + hochladen" \
+        "8" "Beenden" \
         3>&1 1>&2 2>&3)
 
     local rc=$?
     [ $rc -ne 0 ] && echo "quit" && return
 
-    case "$sel" in
-        1)  echo "venv" ;;
-        2)  echo "python39" ;;
-        3)  echo "python314" ;;
-        4)  echo "patches" ;;
-        5)  echo "legacy_wallbox" ;;
-        6)  echo "tools" ;;
-        7)  echo "status" ;;
-        8)  echo "diagnose" ;;
-        9)  echo "diagnose_upload" ;;
-        10) echo "quit" ;;
-        "") echo "venv" ;;
-        *)  echo "quit" ;;
-    esac
+    _menu_choice_to_mode "$sel"
 }
 
 text_main_menu() {
     local sys_py
-    sys_py=$(python3 --version 2>&1 | awk '{print $2}')
+    sys_py=$(/usr/bin/python3 --version 2>&1 | awk '{print $2}')
 
     echo ""
     echo "  ┌──────────────────────────────────────────────────────────┐"
     echo "  │              Was möchtest du tun?                        │"
     echo "  ├──────────────────────────────────────────────────────────┤"
     echo "  │                                                          │"
-    echo "  │   [1]  System-Python + venv              EMPFOHLEN      │"
-    echo "  │        Python ${sys_py} · Pakete isoliert im venv              │"
-    echo "  │        Dauer: ca. 10-15 Minuten                          │"
+    echo "  │   [1]  openWB installieren                               │"
+    echo "  │        Debian vorbereiten, openWB inkl. eigenem venv     │"
+    echo "  │        (System-Python ${sys_py}), Boot-Service, Patches          │"
     echo "  │                                                          │"
-    echo "  │   [2]  Python 3.9.25 kompilieren          ORIGINAL       │"
-    echo "  │        Kompiliert aus Quellcode, ersetzt System-Python   │"
-    echo "  │        Dauer: ca. 30-60 Minuten                          │"
+    echo "  │   [2]  Feature-Patches verwalten                         │"
     echo "  │                                                          │"
-    echo "  │   [3]  Python 3.14.4 kompilieren + venv   NEUESTE        │"
-    echo "  │        Neuestes Python als Zusatz-Installation           │"
-    echo "  │        Dauer: ca. 30-60 Minuten                          │"
-    echo "  │                                                          │"
-    echo "  │   [4]  Feature-Patches verwalten                         │"
-    echo "  │                                                          │"
-    echo "  │   [5]  Legacy Wallbox Module  !!EXPERIMENTAL!!          │"
+    echo "  │   [3]  Legacy Wallbox Module  !!EXPERIMENTAL!!          │"
     echo "  │        go-e / KEBA / SimpleEVSE evcc-optimiert           │"
     echo "  │                                                          │"
-    echo "  │   [6]  Tools installieren (modbus-proxy u.a.)            │"
+    echo "  │   [4]  Tools installieren (modbus-proxy u.a.)            │"
     echo "  │                                                          │"
-    echo "  │   [7]  Status anzeigen                                   │"
+    echo "  │   [5]  Status anzeigen                                   │"
     echo "  │                                                          │"
-    echo "  │   [8]  Diagnose-Archiv erstellen                        │"
+    echo "  │   [6]  Diagnose-Archiv erstellen                        │"
     echo "  │                                                          │"
-    echo "  │   [9]  Diagnose anonymisieren + hochladen               │"
+    echo "  │   [7]  Diagnose anonymisieren + hochladen               │"
     echo "  │                                                          │"
-    echo "  │  [10]  Beenden                           build:${BUILD_ID} │"
+    echo "  │   [8]  Beenden                           build:${BUILD_ID} │"
     echo "  │                                                          │"
     echo "  └──────────────────────────────────────────────────────────┘"
     echo ""
 
     while true; do
-        read -p "  Deine Wahl [1/2/3/4/5/6/7/8/9/10]: " -n 2 -r < /dev/tty
+        local choice
+        read -p "  Deine Wahl [1-8]: " -n 1 -r < /dev/tty
         echo
-        case "$REPLY" in
-            1|"") echo "venv"; return ;;
-            2)    echo "python39"; return ;;
-            3)    echo "python314"; return ;;
-            4)    echo "patches"; return ;;
-            5)    echo "legacy_wallbox"; return ;;
-            6)    echo "tools"; return ;;
-            7)    echo "status"; return ;;
-            8)    echo "diagnose"; return ;;
-            9)    echo "diagnose_upload"; return ;;
-            10|q|Q) echo "quit"; return ;;
-            *)    echo "  Bitte 1-10 eingeben" ;;
-        esac
+        choice=$(_menu_choice_to_mode "$REPLY")
+        if [ -n "$choice" ]; then
+            echo "$choice"
+            return
+        fi
+        echo "  Bitte 1-8 eingeben"
     done
 }

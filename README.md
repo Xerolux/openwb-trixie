@@ -1,6 +1,6 @@
 # OpenWB Trixie Installer
 
-Installiert OpenWB auf frischen Debian Trixie Systemen — mit modernem TUI-Menü (Bubble Tea), Fallback-Menüs, Feature-Patches und optionalen Tools.
+Installiert OpenWB 2 auf Debian 13 „Trixie“ – mit Menü, update-sicheren Feature-Patches und optionalen Tools.
 
 ## Schnellstart
 
@@ -13,161 +13,160 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Xerolux/openwb-trixie/main/i
 > curl -fsSL "https://raw.githubusercontent.com/Xerolux/openwb-trixie/COMMIT/install.sh" -o /tmp/inst.sh && bash /tmp/inst.sh
 > ```
 
-## Menü
-
-Beim Start erscheint ein Menü mit Bubble Tea (wenn Go verfügbar), sonst `gum`, sonst `whiptail`, sonst Text-Fallback.
-Es stehen 10 Optionen zur Verfügung:
-
-```
-┌──────────────────────────────────────────────────────┐
-│       OpenWB · Debian Trixie Installer               │
-├──────────────────────────────────────────────────────┤
-│                                                      │
-│  [1] System-Python + venv       EMPFOHLEN            │
-│      Python 3.13 · venv · ~10-15 Min                 │
-│                                                      │
-│  [2] Python 3.9.25 kompilieren  ORIGINAL             │
-│      Ersetzt System-Python · ~30-60 Min              │
-│                                                      │
-│  [3] Python 3.14.4 + venv       NEUESTE              │
-│      Zusatz-Installation · ~30-60 Min                │
-│                                                      │
-│  [4] Feature-Patches verwalten                       │
-│                                                      │
-│  [5] Legacy Wallbox Module  !!EXPERIMENTAL!!         │
-│      go-e / KEBA / SimpleEVSE evcc-optimiert         │
-│                                                      │
-│  [6] Tools installieren                              │
-│                                                      │
-│  [7] Status anzeigen                                 │
-│                                                      │
-│  [8] Diagnose-Archiv erstellen                       │
-│                                                      │
-│  [9] Diagnose anonymisieren + hochladen              │
-│                                                      │
-│ [10] Beenden                                         │
-│                                                      │
-└──────────────────────────────────────────────────────┘
-```
-
-Optionen 1–3 installieren OpenWB komplett (System-Update → Abhängigkeiten → Python → OpenWB → Patches).\
-Optionen 4–9 sind nach der Installation verfügbar und kehren danach ins Menü zurück.
-
-### Non-Interactive
+## Schnellstart ohne Menü
 
 ```bash
-# Ohne Menü, direkt installieren:
-bash install.sh --venv              # Option 1
-bash install.sh --python39          # Option 2
-bash install.sh --python314         # Option 3
-bash install.sh --status            # Nur Status
-bash install.sh --diagnose          # Diagnose-Archiv erzeugen
-bash install.sh --diagnose-upload   # Anonymisieren + Upload
-bash install.sh --non-interactive   # Option 1 automatisch
-bash install.sh --dry-run --venv    # Install-Plan ohne Änderungen
+bash install.sh --install              # Installation (gleich Menü-Punkt 1)
+bash install.sh --install --non-interactive
+bash install.sh --patches              # Feature-Patches verwalten
+bash install.sh --status               | --diagnose | --diagnose-upload
+bash install.sh --install --dry-run    # nur anzeigen, nichts ändern
 ```
 
-### Support-Flow (Empfohlen)
+`--venv` / `-v` sind alte Namen für `--install` und funktionieren weiter.
 
-1. Diagnose erzeugen + anonymisieren + hochladen:
-   ```bash
-   DIAG_UPLOAD_CONSENT=1 bash install.sh --diagnose-upload
-   ```
-2. Link direkt aus der Ausgabe kopieren **oder** später anzeigen:
-   ```bash
-   bash install.sh --status
-   ```
-3. Link an Maintainer/Git-Author senden.
+## Seit Dezember 2026: openWB bringt sein eigenes venv mit
 
-## Python-Optionen im Vergleich
+openWB hat das Python-Thema selbst gelöst: Seit Dezember 2025 baut es beim ersten
+Start (und bei jedem Update) ein eigenes venv unter `/var/www/html/openWB/.venvs/`
+und startet alles über `runs/run_python.sh`. PEP 668 ist damit kein Thema mehr.
 
-| | Option 1: venv | Option 2: Python 3.9 | Option 3: Python 3.14 |
-|---|---|---|---|
-| **Flag** | `--venv` | `--python39` | `--python314` |
-| **Dauer** | ~10-15 Min | ~30-60 Min | ~30-60 Min |
-| **System-Python** | bleibt wie ist | wird ersetzt | bleibt wie ist |
-| **Python-Version** | System (3.12/3.13) | 3.9.25 | 3.14.4 |
-| **venv** | ja | nein | ja |
-| **Code-Patches nötig** | ja | nein | ja |
-| **Update-resistent** | ja | ja | ja |
+Dieser Installer legt deshalb **kein eigenes venv mehr an und kompiliert kein
+Python**. Die früheren Menüpunkte „Python 3.9 kompilieren“ und „Python 3.14 + venv“
+sind entfallen (`--python39` / `--python314` melden das und brechen ab). Die alten
+Skripte liegen unbenutzt in [`legacy/`](legacy/).
 
-**Empfehlung:** Option 1 (venv) — schnell, sauber, update-resistent.
+Was bleibt, ist das Eine, das openWB auf Debian Trixie **nicht** selbst löst:
+
+**64-bit Raspberry Pi OS.** openWB installiert seine Pakete mit
+`pip install --only-binary=:all:` – nur Wheels, nichts wird kompiliert.
+`RPi.GPIO==0.7.1` gibt es aber nur als Quellcode (PyPI) bzw. nur für 32-bit
+(piwheels.org). Ohne Hilfe endet das in einer Endlosschleife:
+
+```
+ERROR: Could not find a version that satisfies the requirement RPi.GPIO==0.7.1
+ERROR: No matching distribution found for RPi.GPIO==0.7.1
+Failed to install Python dependencies
+…
+Cannot use the legacy Python interpreter: neither telnetlib3 nor telnetlib is available
+```
+
+Die Lösung dieses Repos: das Wheel wird **einmal lokal gebaut** (ca. 20 s auf
+einem Pi 3) und über `find-links` in `/etc/pip.conf` bereitgestellt. openWB findet
+es dann über seinen eigenen, unveränderten Installationsweg.
+
+| Plattform | Python-Aufwand |
+|-----------|----------------|
+| x86_64 (Proxmox, PC), ARM64 ohne Pi, ARM32-Pi | nichts – openWB venv kommt direkt |
+| **Raspberry Pi OS 64-bit** | `RPi.GPIO`-Wheel wird automatisch gebaut (`/opt/openwb-wheels`) |
+
+## Menü
+
+```
+[1] openWB installieren                 System + openWB mit eigenem venv
+[2] Feature-Patches verwalten
+[3] Legacy Wallbox Module  (experimentell)
+[4] Tools installieren
+[5] Status anzeigen
+[6] Diagnose-Archiv erstellen
+[7] Diagnose anonymisieren + hochladen
+[8] Beenden
+```
+
+## Was das Script macht (Punkt 1)
+
+1. System aktualisieren (`apt update && upgrade`)
+2. Deutsche Standards (Zeitzone, Locale, Tastatur)
+3. Abhängigkeiten (git, python3-venv, Apache/PHP, Mosquitto …; auf 64-bit Pi zusätzlich `gcc`/`python3-dev` fürs Wheel)
+4. Repository klonen/aktualisieren
+5. GPIO konfigurieren (nur Raspberry Pi)
+6. PHP konfigurieren (Upload-Limits 300M)
+7. **Python-Umgebung:** auf 64-bit Pi das `RPi.GPIO`-Wheel bauen + `pip.conf` setzen
+8. offiziellen openWB-Installer ausführen (klont openWB, baut das openWB-venv),
+   Boot-Service installieren, aktivierte Patches anwenden, Services starten
+
+Der offizielle Installer wird dabei nicht am Python „umgebogen“, sondern nur
+unattended/idempotent gemacht (`DEBIAN_FRONTEND=noninteractive`, `groupadd`/`useradd || true`,
+`ln -sfn`, openwb2-Start erst nach unseren Schritten).
+
+## Update-resistent: der Boot-Service
+
+openWB setzt beim Update den Quellcode mit `git checkout --force` / `reset --hard`
+zurück – jede Änderung an openWB-Dateien ist danach weg. Deshalb läuft
+**`openwb-trixie-boot.service` bei jedem Systemstart vor `openwb2.service`** und erledigt:
+
+1. Alt-Installationen aufräumen (siehe unten)
+2. Lokale Wheels bereitstellen – auch wenn openWB die `RPi.GPIO`-Version ändert oder ein
+   Debian-Upgrade die Python-Version wechselt (dann wird neu gebaut)
+3. aktivierte Feature-Patches reapplizieren
+4. System-Anpassungen (atreboot-Reboots unterdrücken, native `mosquitto_local`-Unit)
+
+```bash
+journalctl -u openwb-trixie-boot.service --no-pager     # Log
+sudo /opt/openwb-trixie/boot.sh                         # manuell ausführen
+```
+
+Die Logik steckt einmal in `lib/openwb-runtime.sh` – der Boot-Service, der
+Post-Update-Hook und der Installer nutzen dieselben Funktionen.
 
 ## Feature-Patches
 
-Update-sichere Patches die nach jedem OpenWB-Update automatisch reapplied werden.
-
 | Patch | Beschreibung | Plattform |
 |-------|-------------|-----------|
-| **Sekundäre Wallboxen immer updaten** | Entfernt Branch-Prüfung beim Update sek. Wallboxen | Alle |
+| **Sekundäre Wallbox immer updaten** | openWB schickt das Update an eine Secondary-Wallbox nur, wenn sie den Zweig „Release“ meldet. Der Patch erlaubt zusätzlich „Beta“ und „master“ – die Secondary wird beim Update-Knopf der Primary auf den HEAD ihres eigenen Zweigs gehoben und startet neu. | alle |
 | **Kein Reboot nach Update** | Ersetzt `reboot` durch Service-Neustart | Alle |
 | **Log-Rotation** | logrotate für OpenWB Logs (3 Tage, max 10MB) | Alle |
 | **Swap einrichten** | Pi: rpi-swap (zram), andere: 2GB Swap-Datei | ARM |
 | **SD-Kartenschutz** | tmpfs für /var/log, noatime, journald volatile | ARM |
 | **Stromspar-Modus** | WiFi/BT/HDMI aus, CPU ondemand | Raspberry Pi |
 | **Pi Beta-Repos** | Aktiviert RPi Beta/Test-Repositories | Raspberry Pi |
+| **Legacy Wallbox Module** | go-e / KEBA / SimpleEVSE (evcc-optimiert, experimentell) | Alle |
 
-Patches werden über Menü-Option 4 verwaltet (installieren/entfernen).\
-Aktivierte Patches werden in `/opt/openwb-patches/enabled.conf` gespeichert.
+Patches werden über Menü-Punkt 2 verwaltet und in
+`/opt/openwb-patches/enabled.conf` gespeichert. Aktivierte Patches werden **bei
+jedem Start vor openwb2** reappliziert (`patch_check` → `patch_apply`); meldet ein
+Patch, dass openWB den Code geändert hat, wird er übersprungen und das steht im Journal
+– openWB startet dann einfach ungepatcht.
 
-## Legacy Wallbox Module !!EXPERIMENTAL!!
-
-> **WARNUNG:** Diese Module haben KEINERLEI offizielle Verbindung zu openWB!
-> Inoffiziell, experimentell, **nie auf echter Hardware getestet**.
-> Ausschliesslich auf eigene Gefar, kein Support, keine Haftung.
-> Siehe [openwb_legacy_wallboxes_evcc_optimized/README.md](openwb_legacy_wallboxes_evcc_optimized/README.md).
-
-Jede Wallbox kann einzeln installiert/entfernt werden (Menü-Option 5).
-Aktivierte Module werden nach OpenWB-Updates automatisch reinstalliert.
-Im Web-Interface erscheinen sie im Ladepunkt-Dropdown (Konfiguration als JSON).
-
-| Modul | Protokoll | Features |
-|-------|-----------|----------|
-| **go-eCharger** | HTTP V1/V2 API | Auto-Erkennung, Phasenumschaltung (v2), RFID |
-| **KEBA** | UDP Port 7090 | Reports 2/3/100, RFID-Autorisierung, Display |
-| **SimpleEVSE WiFi** | HTTP API | setStatus/setCurrent, best-effort Phasen |
+Voraussetzungen für „Sekundäre Wallbox immer updaten“ (openWB-Einstellungen auf der Primary):
+„Secondary automatisch updaten“ ist aktiv (Standard), die Secondary ist als Ladepunkt vom
+Typ `external_openwb` und nicht als Duo-Ladepunkt 2 eingetragen.
 
 ## Tools
 
-Optionale Zusatz-Tools die als systemd-Services installiert werden.
-
 | Tool | Beschreibung |
-|------|-------------|
+|------|--------------|
 | **Modbus TCP Proxy** | Proxy für Modbus TCP Geräte, erlaubt mehreren Clients Zugriff |
 
-Konfiguration nach der Installation unter `/etc/modbus-proxy/config.yaml`.
+Konfiguration unter `/etc/modbus-proxy/config.yaml`. Tools bekommen ein **eigenes venv**
+unter `/opt/openwb-tools/venvs/<tool>` – das openWB-venv eignet sich dafür nicht
+(wird bei Updates neu gebaut), und in das System-Python darf pip auf Trixie nicht
+installieren.
 
-## Was das Script macht (Option 1–3)
+## Umstieg von einer älteren Installer-Version
 
-1. System aktualisieren (`apt update && upgrade`)
-2. Deutsche Standards (Zeitzone, Locale, Tastatur)
-3. Abhängigkeiten installieren (Build-Tools, Apache, PHP, Mosquitto, etc.)
-4. Repository klonen
-5. GPIO konfigurieren (nur Raspberry Pi)
-6. PHP konfigurieren (Upload-Limits 300M)
-7. Python einrichten (je nach Option)
-8. OpenWB installieren + Runtime-Patches + Post-Update Hook
+Ältere Versionen dieses Repos haben openWB auf ein eigenes venv `/opt/openwb-venv`
+umgebogen (Unit-Dateien umgeschrieben, Pins aus `requirements.txt` entfernt,
+`pip3`-Wrapper). Der Boot-Service erkennt das beim nächsten Start und stellt die
+openWB-Dateien aus Git wieder her (Unit-Dateien wieder als Symlink auf die openWB-Vorlagen,
+`requirements.txt` mit Pins). openWB baut danach sein eigenes venv.
 
-### Update-Resistenz
+Das alte venv bleibt erhalten und wird nur noch gemeldet – entfernen mit:
 
-Der Post-Update Hook (`post-update.sh`) patcht nach jedem OpenWB-Update automatisch:
-- `atreboot.sh`: `pip3` → venv-pip (PEP 668 sicher)
-- `openwb2.service`: venv-Python als ExecStart
-- `simpleAPI.service`: venv-Python als ExecStart
-- `requirements.txt`: jq/lxml/grpcio für Python 3.13+ angepasst
-- `asyncio.coroutine` Shim für Python 3.11+
-- Alle aktivierten Feature-Patches werden reapplied
+```bash
+sudo rm -rf /opt/openwb-venv
+```
 
 ## Unterstützte Plattformen
 
 | Plattform | Status |
 |-----------|--------|
 | x86_64 (Proxmox, PC) | Funktioniert |
-| ARM64 (RPi 4/5 64-bit) | Funktioniert |
-| ARM32 (RPi 3/Zero 32-bit) | Funktioniert |
+| ARM64 (RPi 4/5 64-bit, Pi 3 mit 64-bit Image) | Funktioniert (Wheel wird gebaut) |
+| ARM32 (RPi 3/Zero 32-bit) | Funktioniert (piwheels liefert RPi.GPIO) |
 | Proxmox LXC/VM | Funktioniert |
 
-Pi-spezifische Pakete und Patches werden automatisch nur auf echter Hardware angeboten.
+Pi-spezifische Schritte laufen automatisch nur auf echter Pi-Hardware.
 
 ## Voraussetzungen
 
@@ -207,12 +206,14 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Xerolux/openwb-trixie/main/i
 
 | Pfad | Beschreibung |
 |------|-------------|
-| `/var/www/html/openWB/` | OpenWB-Installation |
-| `/opt/openwb-venv/` | Python Virtual Environment |
+| `/var/www/html/openWB/` | openWB-Installation (`.venvs/` = openWB-eigenes venv) |
+| `/opt/openwb-wheels/` | lokal gebaute Wheels (`RPi.GPIO`), nur 64-bit Pi |
+| `/etc/pip.conf` | hier trägt der Installer `find-links` ein; Original in `/etc/pip.conf.openwb-trixie-backup` |
+| `/opt/openwb-trixie/` | Boot-Skript + Laufzeit-Bibliothek (Kopie für den Notfall ohne Repo) |
 | `/opt/openwb-patches/` | Patch-Konfiguration (`enabled.conf`) |
-| `/opt/openwb-tools/` | Tool-Konfiguration (`enabled.conf`) |
-| `/home/openwb/openwb-trixie/` | Repository (Patches + Tools) |
-| `/var/www/html/openWB/data/config/post-update.sh` | Post-Update Hook |
+| `/opt/openwb-tools/` | Tool-Konfiguration (`enabled.conf`) + Tool-venvs |
+| `/home/openwb/openwb-trixie/` | Repository (Patches, Tools, Bibliothek) |
+| `/var/www/html/openWB/data/config/post-update.sh` | Post-Update-Hook (manueller Weg) |
 
 ## Troubleshooting
 
@@ -221,29 +222,57 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Xerolux/openwb-trixie/main/i
 ```bash
 sudo systemctl status openwb2 --no-pager
 journalctl -u openwb2 -n 50 --no-pager
+journalctl -u openwb-trixie-boot --no-pager
 cat /var/www/html/openWB/ramdisk/thread_errors.log
 ```
 
-### Häufige Probleme
+### openWB startet nicht / „Cannot use the legacy Python interpreter“
 
-**Web-Interface hängt bei "Systemstart noch nicht abgeschlossen":**
+Das openWB-venv konnte nicht gebaut werden. Ursache steht im openWB-Log:
+
+```bash
+grep -E "ERROR:|No matching|Python environment" /var/www/html/openWB/ramdisk/main.log
+```
+
+`No matching distribution found for RPi.GPIO` auf einem 64-bit Pi → Wheel fehlt:
+
+```bash
+sudo /opt/openwb-trixie/boot.sh     # baut es (ca. 20 s) und trägt find-links ein
+sudo systemctl restart openwb2
+```
+
+### Web-Interface hängt bei „Systemstart noch nicht abgeschlossen“
+
 ```bash
 sudo systemctl restart openwb2
 ```
 
-**PEP 668 Fehler:**
+### Patches prüfen
+
 ```bash
-# Post-Update Hook manuell ausführen:
+cat /opt/openwb-patches/enabled.conf
+journalctl -u openwb-trixie-boot | grep -i patch
+```
+
+### venv neu erstellen lassen
+
+openWB baut sein venv selbst neu, sobald sich `requirements*.txt` oder die
+Python-Version ändern. Erzwingen:
+
+```bash
+sudo systemctl stop openwb2
+sudo rm -rf /var/www/html/openWB/.venvs /var/www/html/openWB/.venv
+sudo systemctl start openwb2        # atreboot.sh baut das venv (dauert einige Minuten)
+```
+
+### Post-Update-Hook manuell (ohne Reboot)
+
+```bash
 sudo bash ~/openwb-trixie/openwb_post_update_hook.sh
 ```
 
-**venv neu erstellen:**
-```bash
-sudo rm -rf /opt/openwb-venv
-bash <(curl -fsSL https://raw.githubusercontent.com/Xerolux/openwb-trixie/main/install.sh) --venv
-```
+### Services neu starten
 
-**Services neustarten:**
 ```bash
 sudo systemctl restart mosquitto mosquitto_local openwb2 openwb-simpleAPI
 ```
@@ -254,16 +283,13 @@ sudo systemctl restart mosquitto mosquitto_local openwb2 openwb-simpleAPI
 ./install.sh [OPTION]
 
 Optionen:
-  --venv, -v             System-Python + venv (Option 1)
-  --python39, -l         Python 3.9.25 kompilieren (Option 2)
-  --python314, -p        Python 3.14.4 kompilieren + venv (Option 3)
+  --install, -i, --venv  Installation: System vorbereiten + openWB mit eigenem venv
+  --patches              Feature-Patches verwalten
   --status, -s           Status anzeigen
   --diagnose, -d         Diagnose-Archiv erstellen
   --diagnose-upload      Diagnose anonymisieren + hochladen
-  --patches              Feature-Patches verwalten
-  --non-interactive, -n  Keine Rückfragen (wählt Option 1)
+  --non-interactive, -n  Keine Rückfragen (wählt die Installation)
   --dry-run              Install-Plan anzeigen, nichts ändern
-  --diagnose-upload      Diagnose anonymisieren + hochladen
   --help, -h             Hilfe anzeigen
 ```
 
@@ -276,16 +302,20 @@ Umgebungsvariablen:
 
 | Datei | Beschreibung |
 |-------|-------------|
-| `install.sh` | Haupt-Installer (lädt Menü-/Diagnose-/Preflight-Module) |
-| `lib/menu.sh` | Bubble Tea/gum/whiptail/text Menülogik |
+| `install.sh` | Haupt-Installer (Menü, System-Vorbereitung, openWB-Installation) |
+| `lib/openwb-runtime.sh` | Laufzeit-Bibliothek: Wheels, Bereinigung, Patches (Boot-Service, Hook, Installer) |
+| `openwb-trixie-boot.sh` | Boot-Skript (`openwb-trixie-boot.service`, läuft vor openwb2) |
+| `openwb_post_update_hook.sh` | manuell nach Updates: Laufzeit-Checks + Service-Neustart |
+| `lib/menu.sh` | whiptail/text Menülogik |
 | `lib/bubbletea_menu.go` | Natives Bubble Tea Menü |
+| `lib/openwb-motd.sh` | Status-Anzeige beim Login (`openwb-status`) |
 | `lib/diagnostics.sh` | Diagnose erzeugen/anonymisieren/hochladen |
 | `lib/preflight.sh` | Preflight-Checks vor Installation |
-| `openwb_post_update_hook.sh` | Post-Update Hook (automatisch installiert) |
-| `requirements.txt` | Python-Pakete fürs venv |
 | `patches/` | Feature-Patches (modular, update-sicher) |
 | `tools/` | Optionale Tools (modbus-proxy, etc.) |
+| `update_to_trixie.sh` | apt-Quellen Bookworm → Trixie umstellen |
 | `openwb_legacy_wallboxes_evcc_optimized/` | Legacy Wallbox Module (experimentell) |
+| `legacy/` | veraltete Skripte (eigenes venv / Python 3.9), nicht mehr verwenden |
 
 ## Hinweis / Disclaimer
 

@@ -3,7 +3,6 @@
 # Install: sudo cp openwb-motd.sh /usr/local/bin/openwb-status && sudo chmod +x /usr/local/bin/openwb-status
 #          echo '/usr/local/bin/openwb-status' | sudo tee -a /etc/profile.d/openwb-motd.sh >/dev/null
 
-VENV_DIR="${VENV_DIR:-/opt/openwb-venv}"
 OPENWB_DIR="${OPENWB_DIR:-/var/www/html/openWB}"
 OPENWB_USER="${OPENWB_USER:-openwb}"
 REPO_DIR="/home/$OPENWB_USER/openwb-trixie"
@@ -40,12 +39,15 @@ show_status() {
     echo -e "  ${BB}├─────────────────────────────────────────────────────────────┤${W}"
     echo -e "  ${BB}│${W}  ${BOLD}Python / venv:${W}"
 
-    if [ -d "$VENV_DIR" ]; then
-        echo -e "  ${BB}│${W}    ${GR}venv:${W}     ${BG}$($VENV_DIR/bin/python3 --version 2>&1 | awk '{print $2}')${W} ($VENV_DIR)"
-        echo -e "  ${BB}│${W}    ${GR}System:${W}   $(python3 --version 2>&1 | awk '{print $2}')"
+    # openWB bringt sein eigenes venv mit (.venvs/env.XXXXXXXX, Symlink .venv)
+    local owb_venv
+    owb_venv=$(readlink -f "$OPENWB_DIR/.venv" 2>/dev/null || true)
+    if [ -n "$owb_venv" ] && [ -x "$owb_venv/bin/python3" ]; then
+        echo -e "  ${BB}│${W}    ${GR}openWB-venv:${W}  ${BG}$("$owb_venv/bin/python3" --version 2>&1 | awk '{print $2}')${W} ($(basename "$owb_venv"))"
     else
-        echo -e "  ${BB}│${W}    ${RED}venv nicht gefunden${W}"
+        echo -e "  ${BB}│${W}    ${BY}openWB-venv noch nicht erstellt${W} (entsteht beim Start von openwb2)"
     fi
+    echo -e "  ${BB}│${W}    ${GR}System:${W}     $(/usr/bin/python3 --version 2>&1 | awk '{print $2}') (/usr/bin/python3)"
 
     echo -e "  ${BB}├─────────────────────────────────────────────────────────────┤${W}"
     echo -e "  ${BB}│${W}  ${BOLD}Installer:${W}"

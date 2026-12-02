@@ -6,6 +6,11 @@
 # Name: Modbus TCP Proxy
 # Desc: Proxy fuer Modbus TCP Geraete. Erlaubt mehreren Clients auf ein
 #       Geraet zuzugreifen. Installiert als systemd-Service.
+#
+# Das Tool bekommt ein EIGENES venv unter /opt/openwb-tools/venvs/. Das
+# openWB-venv (.venvs/env.XXXXXXXX) eignet sich dafür nicht: es wird bei
+# jedem openWB-Update neu gebaut, und in das System-Python darf pip auf
+# Debian Trixie nicht installieren (PEP 668).
 # ============================================================================
 
 TOOL_ID="modbus-proxy"
@@ -15,6 +20,8 @@ TOOL_VERSION="0.8.0"
 
 TOOL_CONF="/etc/modbus-proxy/config.yaml"
 TOOL_SERVICE="/etc/systemd/system/modbus-proxy.service"
+TOOL_PYTHON="${OPENWB_SYSTEM_PYTHON:-/usr/bin/python3}"
+TOOL_VENV="/opt/openwb-tools/venvs/$TOOL_ID"
 
 tool_meta() {
     echo "id:   $TOOL_ID"
@@ -24,31 +31,37 @@ tool_meta() {
 }
 
 tool_check() {
-    if [ -n "$VENV_DIR" ] && [ -x "$VENV_DIR/bin/modbus-proxy" ]; then
-        return 0
-    fi
-    command -v modbus-proxy >/dev/null 2>&1
+    [ -x "$TOOL_VENV/bin/modbus-proxy" ] || command -v modbus-proxy >/dev/null 2>&1
 }
 
 tool_apply() {
+    local bin=""
     if tool_check; then
         echo "  Bereits installiert: $TOOL_NAME"
         return 0
     fi
 
-    # Installieren
-    if [ -n "$VENV_DIR" ] && [ -d "$VENV_DIR" ]; then
-        echo "  Installiere $TOOL_NAME im venv..."
-        "$VENV_DIR/bin/pip3" install "modbus-proxy==$TOOL_VERSION" 2>&1 | tail -1
-        local bin="$VENV_DIR/bin/modbus-proxy"
-    else
-        echo "  Installiere $TOOL_NAME systemweit..."
-        sudo pip3 install "modbus-proxy==$TOOL_VERSION" 2>&1 | tail -1
-        local bin="$(command -v modbus-proxy)"
+    # System-Python auf Debian Trixie kann ohne python3-venv keine venvs bauen
+    if ! "$TOOL_PYTHON" -m venv --help >/dev/null 2>&1; then
+        echo "  Installiere python3-venv..."
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y python3-venv || {
+            echo "  FEHLER: python3-venv konnte nicht installiert werden"
+            return 1
+        }
     fi
 
+    echo "  Installiere $TOOL_NAME v$TOOL_VERSION im eigenen venv ($TOOL_VENV)..."
+    sudo mkdir -p "$(dirname "$TOOL_VENV")"
+    if ! sudo "$TOOL_PYTHON" -m venv "$TOOL_VENV" || \
+        ! sudo "$TOOL_VENV/bin/python" -m pip install --disable-pip-version-check -q "modbus-proxy==$TOOL_VERSION"; then
+        echo "  FEHLER: $TOOL_NAME konnte nicht installiert werden"
+        sudo rm -rf "$TOOL_VENV"
+        return 1
+    fi
+    bin="$TOOL_VENV/bin/modbus-proxy"
+
     if [ -z "$bin" ] || [ ! -x "$bin" ]; then
-        echo "  FEHLER: modbus-proxy konnte nicht installiert werden"
+        echo "  FEHLER: modbus-proxy Binary nicht gefunden nach der Installation"
         return 1
     fi
 
@@ -106,13 +119,8 @@ tool_revert() {
     sudo systemctl stop modbus-proxy 2>/dev/null || true
     sudo systemctl disable modbus-proxy 2>/dev/null || true
     sudo rm -f "$TOOL_SERVICE"
+    sudo rm -rf "$TOOL_VENV"
     sudo systemctl daemon-reload
-
-    if [ -n "$VENV_DIR" ] && [ -x "$VENV_DIR/bin/modbus-proxy" ]; then
-        "$VENV_DIR/bin/pip3" uninstall -y modbus-proxy 2>/dev/null || true
-    else
-        sudo pip3 uninstall -y modbus-proxy 2>/dev/null || true
-    fi
 
     echo "  Revert OK: $TOOL_NAME entfernt (Config in /etc/modbus-proxy/ behalten)"
 }

@@ -16,22 +16,17 @@ jobs:
       - name: Install ShellCheck
         run: sudo apt-get update && sudo apt-get install -y shellcheck
 
-      - name: Bash syntax check
+      # Geprüft wird alles Genutzte; legacy/ ist bewusst ausgenommen (veraltet, ungepflegt).
+      - name: Collect scripts
         run: |
           set -euo pipefail
-          mapfile -t scripts < <(find . -maxdepth 1 -type f -name '*.sh' | sort)
-          if [ "${#scripts[@]}" -eq 0 ]; then
-            echo "No shell scripts found"
-            exit 0
-          fi
-          bash -n "${scripts[@]}"
+          find . -maxdepth 1 -type f -name '*.sh' -print0 > scripts.lst
+          find lib patches tools -type f -name '*.sh' -print0 >> scripts.lst
+          sort -z -o scripts.lst scripts.lst
+          echo "Geprüfte Skripte:" && tr '\0' '\n' < scripts.lst
+
+      - name: Bash syntax check
+        run: xargs -0 -a scripts.lst bash -n
 
       - name: ShellCheck lint
-        run: |
-          set -euo pipefail
-          mapfile -t scripts < <(find . -maxdepth 1 -type f -name '*.sh' | sort)
-          if [ "${#scripts[@]}" -eq 0 ]; then
-            echo "No shell scripts found"
-            exit 0
-          fi
-          shellcheck -S error "${scripts[@]}"
+        run: xargs -0 -a scripts.lst shellcheck -S error

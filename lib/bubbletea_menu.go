@@ -17,9 +17,7 @@ type model struct {
 func initialModel() model {
 	return model{
 		choices: []string{
-			"System-Python + venv [EMPFOHLEN]",
-			"Python 3.9.25 kompilieren [ORIGINAL]",
-			"Python 3.14.4 + venv [NEUESTE]",
+			"openWB installieren (System-Python + openWB-eigenes venv)",
 			"Feature-Patches verwalten",
 			"Legacy Wallbox Module",
 			"Tools installieren",
@@ -28,7 +26,7 @@ func initialModel() model {
 			"Diagnose anonymisieren + hochladen",
 			"Beenden",
 		},
-		keys: []string{"venv", "python39", "python314", "patches", "legacy_wallbox", "tools", "status", "diagnose", "diagnose_upload", "quit"},
+		keys: []string{"install", "patches", "legacy_wallbox", "tools", "status", "diagnose", "diagnose_upload", "quit"},
 	}
 }
 

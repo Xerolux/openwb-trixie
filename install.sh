@@ -10,9 +10,7 @@
 #     https://raw.githubusercontent.com/Xerolux/openwb-trixie/main/install.sh)
 #
 #   Oder mit Option:
-#   ./install.sh --venv           System-Python + venv (empfohlen, schnell)
-#   ./install.sh --python39       Python 3.9.25 kompilieren (Legacy, Original)
-#   ./install.sh --python314      Python 3.14.4 kompilieren + venv (neuestes Python)
+#   ./install.sh --install        System vorbereiten + openWB (eigenes venv)
 #   ./install.sh --patches        Feature-Patches verwalten
 #   ./install.sh --status         Status anzeigen
 #   ./install.sh --diagnose       Diagnose-Archiv erstellen
@@ -21,12 +19,18 @@
 #   ./install.sh --help           Hilfe anzeigen
 #
 # Getestet auf: x86_64, ARM64, ARM32, Proxmox, Raspberry Pi
+#
+# Python: openWB bringt seit Dezember 2025 sein eigenes venv mit
+# (runs/run_python.sh). Dieser Installer legt KEIN eigenes venv mehr an und
+# kompiliert kein Python. Er sorgt nur dafür, dass das openWB-venv gebaut
+# werden kann (64-bit Raspberry Pi: lokales RPi.GPIO-Wheel) und reappliziert
+# die aktivierten Patches vor jedem Start von openwb2.
 # ============================================================================
 
 set -Ee -o pipefail
 
-INSTALLER_VERSION="2026-05-01"
-BUILD_ID="14932fb"
+INSTALLER_VERSION="2026-12-02"
+BUILD_ID="2026-12-02"
 
 # ============================================================================
 # Argumente parsen
@@ -41,24 +45,24 @@ LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/lib"
 if [ ! -d "$LIB_DIR" ] || [ ! -f "$LIB_DIR/menu.sh" ]; then
     LIB_DIR="$(mktemp -d)/lib"
     mkdir -p "$LIB_DIR"
-    for _lib in menu.sh diagnostics.sh preflight.sh bubbletea_menu.go go.mod; do
+    for _lib in menu.sh openwb-runtime.sh diagnostics.sh preflight.sh bubbletea_menu.go go.mod; do
         curl -fsSL "${_GH_BASE}/lib/${_lib}" -o "${LIB_DIR}/${_lib}" 2>/dev/null || true
     done
 fi
 
 while [[ $# -gt 0 ]]; do
     case $1 in
-        --venv|-v)
-            MODE="venv"
+        --install|-i|--venv|-v)
+            # --venv / -v: alter Name, bleibt als Alias erhalten
+            MODE="install"
             shift
             ;;
-        --python39|--legacy|-l)
-            MODE="python39"
-            shift
-            ;;
-        --python314|--latest|-p)
-            MODE="python314"
-            shift
+        --python39|--legacy|-l|--python314|--latest|-p)
+            echo "Diese Option ist entfallen: openWB bringt seit Dezember 2025 sein"
+            echo "eigenes venv mit (runs/run_python.sh). Es wird kein Python mehr"
+            echo "kompiliert und kein eigenes venv mehr angelegt."
+            echo "Bitte nutzen:  ./install.sh --install"
+            exit 2
             ;;
         --patches)
             MODE="patches"
@@ -92,9 +96,7 @@ Nutzung:
   ./install.sh [OPTION]
 
 Optionen:
-  --venv, -v             Installation mit System-Python + venv (empfohlen)
-  --python39, --legacy   Installation mit Python 3.9.25 (Legacy)
-  --python314, --latest  Installation mit Python 3.14.4 + venv
+  --install, -i, --venv  Installation: System vorbereiten + openWB mit eigenem venv
   --patches              Feature-Patches verwalten
   --status, -s           Systemstatus anzeigen
   --diagnose, -d         Diagnose-Archiv erzeugen
@@ -141,8 +143,14 @@ run_cmd() {
 run_step() {
     local step_title="$1"
     shift
-    local start_ts end_ts elapsed
     log_step "$step_title"
+    # Dry-Run: Schritt nur anzeigen. Ohne diesen Wächter würden im Dry-Run
+    # z.B. Benutzer, Zeitzone/Locale oder Pakete real geändert.
+    if [ "${DRY_RUN:-0}" = "1" ]; then
+        log_dryrun "Schritt würde ausgeführt: $*"
+        return 0
+    fi
+    local start_ts end_ts elapsed
     start_ts=$(date +%s)
     "$@"
     end_ts=$(date +%s)
@@ -163,6 +171,10 @@ if [ -f "$LIB_DIR/menu.sh" ]; then
     # shellcheck disable=SC1090
     source "$LIB_DIR/menu.sh"
 fi
+if [ -f "$LIB_DIR/openwb-runtime.sh" ]; then
+    # shellcheck disable=SC1090
+    source "$LIB_DIR/openwb-runtime.sh"
+fi
 
 on_error() {
     local exit_code="$1"
@@ -176,7 +188,6 @@ trap 'on_error $? $LINENO "$BASH_COMMAND"' ERR
 # Konfiguration
 # ============================================================================
 OPENWB_USER="openwb"
-VENV_DIR="/opt/openwb-venv"
 OPENWB_DIR="/var/www/html/openWB"
 PATCH_DIR="/opt/openwb-patches"
 PATCH_CONF="$PATCH_DIR/enabled.conf"
@@ -234,12 +245,6 @@ detect_php_version() {
         [ -d "/etc/php/$v" ] && echo "$v" && return
     done
     echo "8.4"
-}
-
-get_venv_python_version() {
-    if [ -x "$VENV_DIR/bin/python3" ]; then
-        "$VENV_DIR/bin/python3" -c 'import sys; v=sys.version_info; print(f"{v.major}.{v.minor}")' 2>/dev/null
-    fi
 }
 
 ensure_free_space_mb() {
@@ -456,352 +461,35 @@ EOF
 }
 
 # ============================================================================
-# Python-Modus: venv (System-Python + Virtual Environment)
+# Python: openWB-eigenes venv
 # ============================================================================
-do_python_venv() {
-    log_step "Python venv Setup (System-Python, keine Kompilierung)"
-
-    sudo apt-get install -y python3 python3-venv python3-pip
-
-    local requirements="$SCRIPT_DIR/requirements.txt"
-    if [ ! -f "$requirements" ]; then
-        log_error "requirements.txt nicht gefunden: $requirements"
+# openWB baut sein venv selbst (runs/setup_python_venv.sh, gestartet von
+# atreboot.sh und vom openWB-Installer) und startet alles über runs/run_python.sh.
+# Wir legen kein eigenes venv an und patchen keine Unit-Dateien. Wir stellen nur
+# sicher, dass das openWB-venv gebaut werden kann: openWB installiert mit
+# "--only-binary=:all:", und RPi.GPIO hat für 64-bit Raspberry Pi kein Wheel
+# (PyPI: nur Quellcode, piwheels: nur 32-bit). Das Wheel wird lokal gebaut und
+# über find-links in /etc/pip.conf bereitgestellt (lib/openwb-runtime.sh).
+do_python_env() {
+    if [ "${DRY_RUN:-0}" = "1" ]; then
+        log_dryrun "Lokale Wheels für das openWB-venv bereitstellen (nur 64-bit Raspberry Pi)"
+        return 0
+    fi
+    if ! ot_ensure_wheels; then
+        log_error "Python-Umgebung konnte nicht vorbereitet werden"
         exit 1
     fi
-
-    # venv erstellen oder aktualisieren
-    if [ -d "$VENV_DIR" ]; then
-        log "venv existiert bereits, aktualisiere..."
-    else
-        log "Erstelle venv in $VENV_DIR..."
-        sudo mkdir -p "$VENV_DIR"
-        if id "$OPENWB_USER" &>/dev/null; then
-            sudo chown -R "$OPENWB_USER:$OPENWB_USER" "$VENV_DIR"
-        fi
-        python3 -m venv --system-site-packages "$VENV_DIR"
-    fi
-
-    # Systempaket python3-rpi-lgpio (nur Raspberry Pi)
-    if is_arm_arch && is_raspberry_pi; then
-        if apt-cache show python3-rpi-lgpio >/dev/null 2>&1; then
-            sudo apt-get install -y python3-rpi-lgpio
-        fi
-    fi
-
-    # Pakete installieren
-    source "$VENV_DIR/bin/activate"
-    pip install --upgrade pip setuptools wheel
-
-    local filtered_req
-    filtered_req=$(mktemp)
-    grep -v '^rpi-lgpio' "$requirements" > "$filtered_req"
-    pip install -r "$filtered_req"
-    rm -f "$filtered_req"
-
-    pip freeze > "$VENV_DIR/installed_requirements.txt"
-    cp "$requirements" "$VENV_DIR/requirements.txt"
-    deactivate
-
-    # Wrapper
-    sudo tee /usr/local/bin/openwb-activate > /dev/null << 'WRAPPER'
-#!/bin/bash
-VENV_DIR="/opt/openwb-venv"
-if [ ! -d "$VENV_DIR" ]; then
-    echo "venv nicht gefunden: $VENV_DIR"
-    exit 1
-fi
-source "$VENV_DIR/bin/activate"
-if [ $# -gt 0 ]; then
-    "$@"
-    exit $?
-else
-    echo "OpenWB venv aktiviert. Zum Deaktivieren: deactivate"
-    exec $SHELL
-fi
-WRAPPER
-    sudo chmod +x /usr/local/bin/openwb-activate
-
-    # asyncio.coroutine Kompatibilitäts-Shim (Python 3.11+)
-    local py_ver
-    py_ver=$("$VENV_DIR/bin/python3" -c 'import sys; v=sys.version_info; print(f"{v.major}.{v.minor}")' 2>/dev/null || echo "0.0")
-    local py_major py_minor
-    py_major=$(echo "$py_ver" | cut -d. -f1)
-    py_minor=$(echo "$py_ver" | cut -d. -f2)
-
-    if [ "$py_major" -ge 3 ] && [ "$py_minor" -ge 11 ]; then
-        local shim_dir="$VENV_DIR/lib/python${py_major}.${py_minor}/site-packages"
-        if [ ! -f "$shim_dir/openwb_py313_compat.py" ]; then
-            log "Installiere asyncio.coroutine Shim (Python ${py_major}.${py_minor})..."
-            sudo mkdir -p "$shim_dir"
-            sudo tee "$shim_dir/openwb_py313_compat.py" > /dev/null << 'PYEOF'
-import asyncio
-import types
-import sys
-if sys.version_info >= (3, 11) and not hasattr(asyncio, "coroutine"):
-    def _coroutine_compat(func):
-        return types.coroutine(func)
-    asyncio.coroutine = _coroutine_compat
-PYEOF
-            echo "import openwb_py313_compat" | sudo tee "$shim_dir/openwb_py313_compat.pth" > /dev/null
-            sudo chown "$OPENWB_USER:$OPENWB_USER" "$shim_dir/openwb_py313_compat.py" "$shim_dir/openwb_py313_compat.pth" 2>/dev/null || true
-            log_success "asyncio.coroutine Shim installiert"
-        fi
-    fi
-
-    # Config
-    sudo tee "$VENV_DIR/.openwb-venv-config" > /dev/null << EOF
-VENV_VERSION_INSTALLED="1.0.0"
-VENV_CREATED="$(date +'%Y-%m-%d %H:%M:%S')"
-VENV_PYTHON_VERSION="$(python3 --version 2>&1 | awk '{print $2}')"
-VENV_DIR="$VENV_DIR"
-EOF
-    if id "$OPENWB_USER" &>/dev/null; then
-        sudo chown -R "$OPENWB_USER:$OPENWB_USER" "$VENV_DIR"
-    fi
-
-    log_success "venv erstellt mit Python $($VENV_DIR/bin/python3 --version 2>&1 | awk '{print $2}')"
+    log_success "Python-Umgebung: openWB erstellt sein venv mit $(/usr/bin/python3 --version 2>&1 | awk '{print $2}')"
 }
 
 # ============================================================================
-# Python-Modus: Python 3.9.25 kompilieren (Legacy, Original-System)
-# ============================================================================
-do_python_39() {
-    log_step "Python 3.9.25 Kompilierung (Legacy-Modus, 30-60 Min)"
-
-    log_warning "Dies überschreibt das System-Python mit Python 3.9.25!"
-    log_warning "Dauer: 30-60 Minuten je nach Hardware"
-    echo ""
-
-    if [ "$NONINTERACTIVE" -ne 1 ]; then
-        read -p "Wirklich fortfahren? (j/N): " -n 1 -r < /dev/tty
-        echo
-        if [[ ! "$REPLY" =~ ^[JjYy]$ ]]; then
-            log "Abgebrochen"
-            exit 0
-        fi
-    fi
-
-    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
-        vim bc jq socat sshpass sudo ssl-cert \
-        apache2 libapache2-mod-php php php-gd php-curl php-xml php-json \
-        git mosquitto mosquitto-clients python3-pip \
-        build-essential zlib1g-dev libncurses5-dev libgdbm-dev \
-        libnss3-dev libssl-dev libsqlite3-dev libreadline-dev libffi-dev \
-        libbz2-dev liblzma-dev libgdbm-compat-dev libdb5.3-dev \
-        uuid-dev tk-dev libexpat1-dev libmpdec-dev \
-        wget curl make gcc g++ pkg-config \
-        libxml2-dev libxslt1-dev
-
-    if is_arm_arch && is_raspberry_pi; then
-        if apt-cache show liblgpio-dev >/dev/null 2>&1; then
-            sudo apt-get install -y liblgpio-dev
-        fi
-    fi
-
-    log "Lade Python 3.9.25 Quellcode..."
-    cd /tmp
-    wget -q https://www.python.org/ftp/python/3.9.25/Python-3.9.25.tar.xz
-    tar -xJf Python-3.9.25.tar.xz
-    cd Python-3.9.25
-
-    log "Konfiguriere Python 3.9.25..."
-    ./configure \
-        --enable-optimizations \
-        --with-ensurepip=install \
-        --enable-shared \
-        --enable-loadable-sqlite-extensions \
-        --with-system-expat \
-        --with-system-ffi
-
-    _compile
-
-    log "Installiere Python 3.9.25 (ersetzt System-Python)..."
-    sudo make install
-    sudo ldconfig
-    sudo ln -sf /usr/local/bin/python3 /usr/local/bin/python
-    sudo ln -sf /usr/local/bin/pip3 /usr/local/bin/pip
-
-    /usr/local/bin/pip3 install rpi-lgpio 2>/dev/null || true
-
-    cd /
-    rm -rf /tmp/Python-3.9.25*
-
-    log_success "Python 3.9.25 installiert: $(python3 --version 2>&1)"
-}
-
-# ============================================================================
-# Python-Modus: Python 3.14.4 kompilieren + venv (neuestes Python)
-# ============================================================================
-PYTHON_314_VERSION="3.14.4"
-PYTHON_314_DIR="/opt/python${PYTHON_314_VERSION}"
-
-do_python_314() {
-    log_step "Python ${PYTHON_314_VERSION} kompilieren + venv (30-60 Min)"
-
-    log "Kompiliert Python ${PYTHON_314_VERSION} als ZUSÄTZLICHE Installation"
-    log "System-Python bleibt UNVERÄNDERT, venv nutzt das neue Python"
-    log_warning "Dauer: 30-60 Minuten je nach Hardware"
-    echo ""
-
-    if [ "$NONINTERACTIVE" -ne 1 ]; then
-        read -p "Fortfahren? (j/N): " -n 1 -r < /dev/tty
-        echo
-        if [[ ! "$REPLY" =~ ^[JjYy]$ ]]; then
-            log "Abgebrochen"
-            exit 0
-        fi
-    fi
-
-    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
-        build-essential zlib1g-dev libncurses5-dev libgdbm-dev \
-        libnss3-dev libssl-dev libsqlite3-dev libreadline-dev libffi-dev \
-        libbz2-dev liblzma-dev libgdbm-compat-dev libdb5.3-dev \
-        uuid-dev tk-dev libexpat1-dev libmpdec-dev \
-        wget curl make gcc g++ pkg-config \
-        libxml2-dev libxslt1-dev
-
-    # Prüfe ob bereits kompiliert
-    if [ -x "$PYTHON_314_DIR/bin/python3" ]; then
-        log_success "Python ${PYTHON_314_VERSION} bereits kompiliert: $($PYTHON_314_DIR/bin/python3 --version 2>&1)"
-    else
-        log "Lade Python ${PYTHON_314_VERSION} Quellcode..."
-        cd /tmp
-        wget -q "https://www.python.org/ftp/python/${PYTHON_314_VERSION}/Python-${PYTHON_314_VERSION}.tar.xz"
-        tar -xJf "Python-${PYTHON_314_VERSION}.tar.xz"
-        cd "Python-${PYTHON_314_VERSION}"
-
-        log "Konfiguriere Python ${PYTHON_314_VERSION}..."
-        ./configure \
-            --prefix="$PYTHON_314_DIR" \
-            --enable-optimizations \
-            --with-ensurepip=install \
-            --enable-shared \
-            --enable-loadable-sqlite-extensions \
-            --with-system-expat \
-            --with-system-ffi
-
-        _compile
-
-        log "Installiere Python ${PYTHON_314_VERSION} nach $PYTHON_314_DIR (altinstall)..."
-        sudo make install
-
-        # Shared Library Pfad
-        echo "$PYTHON_314_DIR/lib" | sudo tee /etc/ld.so.conf.d/python${PYTHON_314_VERSION}.conf > /dev/null
-        sudo ldconfig
-
-        cd /
-        rm -rf "/tmp/Python-${PYTHON_314_VERSION}"*
-
-        log_success "Python ${PYTHON_314_VERSION} kompiliert: $($PYTHON_314_DIR/bin/python3 --version 2>&1)"
-    fi
-
-    # venv aus dem kompilierten Python erstellen
-    log "Erstelle venv aus Python ${PYTHON_314_VERSION}..."
-    if [ -d "$VENV_DIR" ]; then
-        log "venv existiert, aktualisiere..."
-    else
-        sudo mkdir -p "$VENV_DIR"
-    fi
-
-    "$PYTHON_314_DIR/bin/python3" -m venv --clear "$VENV_DIR"
-
-    if id "$OPENWB_USER" &>/dev/null; then
-        sudo chown -R "$OPENWB_USER:$OPENWB_USER" "$VENV_DIR"
-    fi
-
-    # Pakete installieren
-    local requirements="$SCRIPT_DIR/requirements.txt"
-    if [ -f "$requirements" ]; then
-        source "$VENV_DIR/bin/activate"
-        pip install --upgrade pip setuptools wheel
-        local filtered_req
-        filtered_req=$(mktemp)
-        grep -v '^rpi-lgpio' "$requirements" > "$filtered_req"
-        pip install -r "$filtered_req"
-        rm -f "$filtered_req"
-        pip freeze > "$VENV_DIR/installed_requirements.txt"
-        cp "$requirements" "$VENV_DIR/requirements.txt"
-        deactivate
-    fi
-
-    # Systempaket python3-rpi-lgpio (nur Raspberry Pi)
-    if is_arm_arch && is_raspberry_pi; then
-        if apt-cache show python3-rpi-lgpio >/dev/null 2>&1; then
-            sudo apt-get install -y python3-rpi-lgpio
-        fi
-    fi
-
-    # asyncio.coroutine Shim (nicht nötig für 3.14, aber sicherheitshalber)
-    local py_ver
-    py_ver=$("$VENV_DIR/bin/python3" -c 'import sys; v=sys.version_info; print(f"{v.major}.{v.minor}")' 2>/dev/null || echo "0.0")
-    local py_major py_minor
-    py_major=$(echo "$py_ver" | cut -d. -f1)
-    py_minor=$(echo "$py_ver" | cut -d. -f2)
-    local shim_dir="$VENV_DIR/lib/python${py_major}.${py_minor}/site-packages"
-    if [ "$py_major" -ge 3 ] && [ "$py_minor" -ge 11 ] && [ ! -f "$shim_dir/openwb_py313_compat.py" ]; then
-        sudo mkdir -p "$shim_dir"
-        sudo tee "$shim_dir/openwb_py313_compat.py" > /dev/null << 'PYEOF'
-import asyncio
-import types
-import sys
-if sys.version_info >= (3, 11) and not hasattr(asyncio, "coroutine"):
-    def _coroutine_compat(func):
-        return types.coroutine(func)
-    asyncio.coroutine = _coroutine_compat
-PYEOF
-        echo "import openwb_py313_compat" | sudo tee "$shim_dir/openwb_py313_compat.pth" > /dev/null
-    fi
-
-    # Wrapper
-    sudo tee /usr/local/bin/openwb-activate > /dev/null << 'WRAPPER'
-#!/bin/bash
-VENV_DIR="/opt/openwb-venv"
-if [ ! -d "$VENV_DIR" ]; then echo "venv nicht gefunden"; exit 1; fi
-source "$VENV_DIR/bin/activate"
-if [ $# -gt 0 ]; then "$@"; exit $?; fi
-echo "OpenWB venv aktiviert. Deaktivieren: deactivate"
-exec $SHELL
-WRAPPER
-    sudo chmod +x /usr/local/bin/openwb-activate
-
-    # Config
-    sudo tee "$VENV_DIR/.openwb-venv-config" > /dev/null << EOF
-VENV_VERSION_INSTALLED="1.0.0"
-VENV_CREATED="$(date +'%Y-%m-%d %H:%M:%S')"
-VENV_PYTHON_VERSION="$($PYTHON_314_DIR/bin/python3 --version 2>&1 | awk '{print $2}')"
-VENV_DIR="$VENV_DIR"
-VENV_COMPILED_PYTHON="$PYTHON_314_DIR"
-EOF
-    if id "$OPENWB_USER" &>/dev/null; then
-        sudo chown -R "$OPENWB_USER:$OPENWB_USER" "$VENV_DIR"
-    fi
-
-    log_success "venv erstellt mit Python $($VENV_DIR/bin/python3 --version 2>&1 | awk '{print $2}')"
-}
-
-# Kompilierungs-Helper (gemeinsam für 3.9 und 3.14)
-_compile() {
-    local available_ram cpu_cores jobs
-    available_ram=$(free -g | awk 'NR==2{print $7}')
-    cpu_cores=$(nproc)
-    if [ "${available_ram:-0}" -lt 2 ]; then
-        jobs=1
-    elif [ "${available_ram:-0}" -lt 4 ]; then
-        jobs=2
-    else
-        jobs=$((cpu_cores > 4 ? 4 : cpu_cores))
-    fi
-    log "Kompiliere mit $jobs Jobs (RAM: ${available_ram:-?}GB, Cores: $cpu_cores)..."
-    make -j"$jobs"
-}
-
-# ============================================================================
-# OpenWB Installation (gemeinsam für beide Modi)
+# OpenWB Installation
 # ============================================================================
 do_openwb_install() {
     log_step "OpenWB Installation"
 
-    if [ -f "$OPENWB_DIR/openwb.sh" ]; then
+    # gleiche Prüfung wie der offizielle Installer
+    if [ -d "$OPENWB_DIR/web" ]; then
         log "OpenWB bereits installiert, überspringe"
         return 0
     fi
@@ -814,63 +502,45 @@ do_openwb_install() {
     tmp_dir=$(mktemp -d)
     install_script="$tmp_dir/openwb-install.sh"
     packages_script="$tmp_dir/install_packages.sh"
-    local patch_req="$tmp_dir/patch_requirements.sh"
+    # shellcheck disable=SC2064
     trap 'rm -rf "$tmp_dir"' RETURN
-
-    cat > "$patch_req" << 'PATCHEOF'
-#!/bin/bash
-REQ="${OPENWBBASEDIR:-/var/www/html/openWB}/requirements.txt"
-[ -f "$REQ" ] || exit 0
-sed -i -E '/^pymodbus==|^paho.mqtt==/!s/==[0-9][0-9.a-zA-Z+-]*[[:space:]]*$//' "$REQ"
-PATCHEOF
-    chmod +x "$patch_req"
 
     log "Lade OpenWB Installer..."
     curl -fsSL https://raw.githubusercontent.com/openWB/core/master/openwb-install.sh -o "$install_script"
     curl -fsSL https://raw.githubusercontent.com/openWB/core/master/runs/install_packages.sh -o "$packages_script"
 
-    # Upstream-Skripte robuster machen
+    # Upstream-Skripte nur robuster machen (unattended, idempotent) - am Python
+    # wird nichts mehr geändert: der Installer baut das openWB-venv selbst.
     sed -i \
         -e 's|sudo apt-get -q update|sudo DEBIAN_FRONTEND=noninteractive apt-get -q update|g' \
         -e 's|sudo apt-get -q -y install|sudo DEBIAN_FRONTEND=noninteractive apt-get -q -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install|g' \
         "$packages_script"
 
-    # pip-Aufrufe auf venv umleiten (falls venv-Modus)
-    if [ "$MODE" = "venv" ] || [ "$MODE" = "python314" ]; then
-        sed -i \
-            -e "s@curl -s \"https://raw.githubusercontent.com/openWB/core/master/runs/install_packages.sh\" | bash -s@bash \"$packages_script\"@g" \
-            -e 's@mkdir "$OPENWBBASEDIR"@mkdir -p "$OPENWBBASEDIR"@g' \
-            -e "s@sudo -u \"\\\$OPENWB_USER\" pip install -r \"\\\${OPENWBBASEDIR}/requirements.txt\"@bash ${tmp_dir}/patch_requirements.sh; /opt/openwb-venv/bin/pip3 install -U pip setuptools wheel; /opt/openwb-venv/bin/pip3 install -r \"\\\${OPENWBBASEDIR}/requirements.txt\"@g" \
-            -e 's@^/usr/sbin/groupadd "\$OPENWB_GROUP"$@/usr/sbin/groupadd "$OPENWB_GROUP" || true@g' \
-            -e 's@^/usr/sbin/useradd "\$OPENWB_USER" -g "\$OPENWB_GROUP" --create-home$@/usr/sbin/useradd "$OPENWB_USER" -g "$OPENWB_GROUP" --create-home || true@g' \
-            -e 's@^ln -s "\${OPENWBBASEDIR}/data/config/openwb2.service"@ln -sfn "${OPENWBBASEDIR}/data/config/openwb2.service"@g' \
-            -e 's@^ln -s "\${OPENWBBASEDIR}/data/config/openwb-simpleAPI.service"@ln -sfn "${OPENWBBASEDIR}/data/config/openwb-simpleAPI.service"@g' \
-            "$install_script"
-
-        sed -E -i \
-            -e "s@(^[[:space:]]*sudo -u \"\\\$OPENWB_USER\"[[:space:]]+)pip([[:space:]]+install[[:space:]]+-r[[:space:]]+)@bash ${tmp_dir}/patch_requirements.sh; /opt/openwb-venv/bin/pip3\\2@g" \
-            -e "s@(^[[:space:]]*)pip([[:space:]]+install[[:space:]]+-r[[:space:]]+)@bash ${tmp_dir}/patch_requirements.sh; /opt/openwb-venv/bin/pip3\\2@g" \
-            "$install_script"
-    else
-        sed -i \
-            -e "s@curl -s \"https://raw.githubusercontent.com/openWB/core/master/runs/install_packages.sh\" | bash -s@bash \"$packages_script\"@g" \
-            -e 's@mkdir "$OPENWBBASEDIR"@mkdir -p "$OPENWBBASEDIR"@g' \
-            -e 's@^/usr/sbin/groupadd "\$OPENWB_GROUP"$@/usr/sbin/groupadd "$OPENWB_GROUP" || true@g' \
-            -e 's@^/usr/sbin/useradd "\$OPENWB_USER" -g "\$OPENWB_GROUP" --create-home$@/usr/sbin/useradd "$OPENWB_USER" -g "$OPENWB_GROUP" --create-home || true@g' \
-            "$install_script"
-    fi
+    sed -i \
+        -e "s@curl -s \"https://raw.githubusercontent.com/openWB/core/master/runs/install_packages.sh\" | bash -s@bash \"$packages_script\"@g" \
+        -e 's@mkdir "$OPENWBBASEDIR"@mkdir -p "$OPENWBBASEDIR"@g' \
+        -e 's@^/usr/sbin/groupadd "\$OPENWB_GROUP"$@/usr/sbin/groupadd "$OPENWB_GROUP" || true@g' \
+        -e 's@^/usr/sbin/useradd "\$OPENWB_USER" -g "\$OPENWB_GROUP" --create-home$@/usr/sbin/useradd "$OPENWB_USER" -g "$OPENWB_GROUP" --create-home || true@g' \
+        -e 's@^ln -s "\${OPENWBBASEDIR}/data/config/openwb2.service"@ln -sfn "${OPENWBBASEDIR}/data/config/openwb2.service"@g' \
+        -e 's@^ln -s "\${OPENWBBASEDIR}/data/config/openwb-simpleAPI.service"@ln -sfn "${OPENWBBASEDIR}/data/config/openwb-simpleAPI.service"@g' \
+        "$install_script"
 
     sed -i '2i set -Eeuo pipefail' "$install_script"
+    # openwb2 erst starten, wenn Boot-Service und Patches stehen (unten)
     sed -i 's/^systemctl start openwb2/echo "openwb2 start deferred (trixie patching)"/g' "$install_script"
     sed -i '/sudo reboot/d' "$install_script"
 
-    log "Führe OpenWB Installer aus..."
-    sudo DEBIAN_FRONTEND=noninteractive bash "$install_script" || true
+    log "Führe OpenWB Installer aus (klont openWB, installiert Systempakete und"
+    log "baut das openWB-venv - auf einem Raspberry Pi dauert das einige Minuten)..."
+    if ! sudo DEBIAN_FRONTEND=noninteractive bash "$install_script"; then
+        log_error "OpenWB Installer fehlgeschlagen - Ausgabe oben prüfen"
+        exit 1
+    fi
     log_success "OpenWB installiert"
 }
 
 # ============================================================================
-# Runtime Patches (modus-abhängig)
+# Runtime-Patches (ohne Python: openWB bringt sein eigenes venv mit)
 # ============================================================================
 do_runtime_patches() {
     if [ ! -d "$OPENWB_DIR" ]; then
@@ -880,58 +550,7 @@ do_runtime_patches() {
 
     log_step "Runtime Patches"
 
-    local atreboot="$OPENWB_DIR/runs/atreboot.sh"
-    local service="$OPENWB_DIR/data/config/openwb2.service"
-    local simpleapi="$OPENWB_DIR/data/config/openwb-simpleAPI.service"
-    local remote_service="/etc/systemd/system/openwbRemoteSupport.service"
-
-    # Services stoppen
-    for svc in openwb2 openwb; do
-        if systemctl is-active "$svc" &>/dev/null; then
-            sudo systemctl stop "$svc" 2>/dev/null || true
-        fi
-    done
-
-    if [ "$MODE" = "venv" ] || [ "$MODE" = "python314" ]; then
-        local venv_python="$VENV_DIR/bin/python3"
-        local venv_pip="$VENV_DIR/bin/pip3"
-
-        # openwb2.service
-        if [ -f "$service" ]; then
-            log "Patche openwb2.service -> venv Python..."
-            sudo sed -i "s#^ExecStart=.*main.py#ExecStart=$venv_python $OPENWB_DIR/packages/main.py#g" "$service"
-        fi
-
-        # simpleAPI.service
-        if [ -f "$simpleapi" ]; then
-            log "Patche simpleAPI.service -> venv Python..."
-            sudo sed -i -E 's@^ExecStart=.*simpleAPI_mqtt\.py$@ExecStart=/opt/openwb-venv/bin/python3 /var/www/html/openWB/simpleAPI/simpleAPI_mqtt.py@g' "$simpleapi"
-            sudo ln -sfn "$simpleapi" /etc/systemd/system/openwb-simpleAPI.service
-        fi
-
-        # remoteSupport.service
-        if [ -f "$remote_service" ]; then
-            sudo sed -i "s#^ExecStart=.*#ExecStart=$venv_python $OPENWB_DIR/runs/remoteSupport/remoteSupport.py#g" "$remote_service"
-        fi
-
-        # atreboot.sh: Alle pip3 Aufrufe -> venv pip
-        if [ -f "$atreboot" ]; then
-            log "Patche atreboot.sh -> venv pip..."
-            sudo sed -i -E 's@(^|[^[:alnum:]_/.-])pip3[[:space:]]+install[[:space:]]+-r@\1/opt/openwb-venv/bin/pip3 install -r@g' "$atreboot"
-            sudo sed -i -E 's@(^|[^[:alnum:]_/.-])pip3[[:space:]]+install[[:space:]]+--only-binary@\1/opt/openwb-venv/bin/pip3 install --only-binary@g' "$atreboot"
-            sudo sed -i 's|pip uninstall urllib3 -y|/opt/openwb-venv/bin/pip3 uninstall urllib3 -y|g' "$atreboot"
-            sudo chmod +x "$atreboot"
-        fi
-
-        # requirements.txt für Python 3.13 patchen (Pins entfernen, pymodbus+paho_mqtt behalten)
-        local req="$OPENWB_DIR/requirements.txt"
-        if [ -f "$req" ]; then
-            log "Patche requirements.txt (Pins entfernen, pymodbus+paho_mqtt behalten)..."
-            sudo sed -i -E '/^pymodbus==|^paho.mqtt==/!s/==[0-9][0-9.a-zA-Z+-]*[[:space:]]*$//' "$req"
-        fi
-    fi
-
-    # mosquitto_local systemd Unit (für beide Modi)
+    # mosquitto_local als native Unit (Trixie-SysV-Generator: forking/PIDFile)
     ensure_mosquitto_local_unit
 
     sudo systemctl daemon-reload
@@ -940,13 +559,19 @@ do_runtime_patches() {
 
 install_boot_service() {
     local boot_script="$SCRIPT_DIR/openwb-trixie-boot.sh"
-    if [ ! -f "$boot_script" ]; then
-        log_warning "Boot-Service Skript nicht gefunden: $boot_script"
+    local runtime_lib="$SCRIPT_DIR/lib/openwb-runtime.sh"
+    if [ ! -f "$boot_script" ] || [ ! -f "$runtime_lib" ]; then
+        log_warning "Boot-Service-Dateien nicht gefunden in $SCRIPT_DIR"
         return 0
     fi
 
-    sudo cp "$boot_script" /opt/openwb-trixie-boot.sh
-    sudo chmod 755 /opt/openwb-trixie-boot.sh
+    # Skript + Bibliothek nach /opt (funktioniert auch ohne Repo-Klon)
+    sudo mkdir -p /opt/openwb-trixie/lib
+    sudo cp "$boot_script" /opt/openwb-trixie/boot.sh
+    sudo chmod 755 /opt/openwb-trixie/boot.sh
+    sudo cp "$runtime_lib" /opt/openwb-trixie/lib/openwb-runtime.sh
+    sudo chmod 644 /opt/openwb-trixie/lib/openwb-runtime.sh
+    sudo rm -f /opt/openwb-trixie-boot.sh   # alter Installationspfad
 
     sudo tee /etc/systemd/system/openwb-trixie-boot.service > /dev/null <<'EOF'
 [Unit]
@@ -957,7 +582,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/opt/openwb-trixie-boot.sh
+ExecStart=/opt/openwb-trixie/boot.sh
 RemainAfterExit=yes
 
 [Install]
@@ -966,38 +591,7 @@ EOF
 
     sudo systemctl daemon-reload
     sudo systemctl enable openwb-trixie-boot.service >/dev/null 2>&1
-    log_success "Boot-Service installiert (läuft vor openwb2 bei jedem Start)"
-}
-
-ensure_pip3_wrapper() {
-    if [ "$MODE" != "venv" ] && [ "$MODE" != "python314" ]; then
-        return 0
-    fi
-
-    local wrapper="/usr/local/bin/pip3"
-    if [ -f "$wrapper" ] && grep -q "openwb-venv" "$wrapper"; then
-        return 0
-    fi
-
-    log "Erstelle pip3-Wrapper -> venv..."
-    sudo tee "$wrapper" > /dev/null <<'WRAPPER'
-#!/bin/bash
-# openwb-venv wrapper for pip3
-if [ -x /opt/openwb-venv/bin/pip3 ]; then
-    exec /opt/openwb-venv/bin/pip3 "$@"
-else
-    exec /usr/bin/pip3 "$@"
-fi
-WRAPPER
-    sudo chmod 755 "$wrapper"
-    log_success "pip3-Wrapper installiert"
-
-    sudo mkdir -p /opt/openwb-venv/bin
-    sudo tee /opt/openwb-venv/bin/pip3-system > /dev/null <<'SYSPIP'
-#!/bin/bash
-exec /usr/bin/pip3 "$@"
-SYSPIP
-    sudo chmod 755 /opt/openwb-venv/bin/pip3-system
+    log_success "Boot-Service installiert (läuft vor openwb2: Wheels, Patches)"
 }
 
 fix_openwb_homedir() {
@@ -1135,7 +729,7 @@ patches_apply_enabled() {
             log_warning "Patch '$pid' nicht gefunden (überspringe)"
             continue
         fi
-        export OPENWB_DIR VENV_DIR
+        export OPENWB_DIR
         source "$pfile"
         if patch_check; then
             log "  $pid: bereits aktiv"
@@ -1215,7 +809,7 @@ whiptail_patches_menu() {
         done
         [ -z "$pfile" ] && continue
 
-        export OPENWB_DIR VENV_DIR
+        export OPENWB_DIR
         source "$pfile"
 
         if [ "$is_sel" = true ] && ! patch_is_enabled "$pid"; then
@@ -1293,7 +887,7 @@ patches_menu() {
                 if [[ "$num" =~ ^[0-9]+$ ]] && [ "$num" -ge 1 ] && [ "$num" -le "$count" ]; then
                     local pid="${patch_ids[$((num-1))]}"
                     local full="$PATCHES_SRC_DIR/patches/$(ls "$PATCHES_SRC_DIR/patches/" | sed -n "${num}p")"
-                    export OPENWB_DIR VENV_DIR
+                    export OPENWB_DIR
                     source "$full"
                     if patch_revert; then
                         patch_disable "$pid"
@@ -1311,7 +905,7 @@ patches_menu() {
         if [[ "$REPLY" =~ ^[0-9]+$ ]] && [ "$REPLY" -ge 1 ] && [ "$REPLY" -le "$count" ]; then
             local pid="${patch_ids[$((REPLY-1))]}"
             local full="$PATCHES_SRC_DIR/patches/$(ls "$PATCHES_SRC_DIR/patches/" | sed -n "${REPLY}p")"
-            export OPENWB_DIR VENV_DIR
+            export OPENWB_DIR
             source "$full"
 
             if patch_is_enabled "$pid"; then
@@ -1419,7 +1013,7 @@ whiptail_legacy_wallbox_menu() {
         done
         [ -z "$pfile" ] && continue
 
-        export OPENWB_DIR VENV_DIR PATCHES_SRC_DIR REPO_DIR
+        export OPENWB_DIR PATCHES_SRC_DIR REPO_DIR
         source "$pfile"
 
         if [ "$is_sel" = true ] && ! patch_is_enabled "$wb_id"; then
@@ -1515,7 +1109,7 @@ legacy_wallbox_menu() {
                         fi
                     done
                     [ -z "$pfile" ] && continue
-                    export OPENWB_DIR VENV_DIR PATCHES_SRC_DIR REPO_DIR
+                    export OPENWB_DIR PATCHES_SRC_DIR REPO_DIR
                     source "$pfile"
                     if patch_revert; then
                         patch_disable "$pid"
@@ -1541,7 +1135,7 @@ legacy_wallbox_menu() {
                 fi
             done
             [ -z "$pfile" ] && continue
-            export OPENWB_DIR VENV_DIR PATCHES_SRC_DIR REPO_DIR
+            export OPENWB_DIR PATCHES_SRC_DIR REPO_DIR
             source "$pfile"
 
             if patch_is_enabled "$pid"; then
@@ -1679,7 +1273,7 @@ whiptail_tools_menu() {
         done
         [ -z "$tfile" ] && continue
 
-        export OPENWB_DIR VENV_DIR
+        export OPENWB_DIR
         source "$tfile"
 
         if [ "$is_sel" = true ] && ! tool_is_enabled "$tid"; then
@@ -1716,15 +1310,7 @@ do_final_check() {
     echo -e "  ${BB}│${W}  ${BOLD}Debian:${W}       $deb_ver"
     echo -e "  ${BB}│${W}  ${BOLD}Architektur:${W}  $(uname -m)$(is_raspberry_pi && echo " ${CY}(Raspberry Pi)${W}" || true)"
 
-    case "$MODE" in
-        venv|python314)
-            echo -e "  ${BB}│${W}  ${BOLD}Python:${W}       ${GR}$(python3 --version 2>&1 | awk '{print $2}')${W} (System)"
-            echo -e "  ${BB}│${W}  ${BOLD}venv:${W}         ${BG}$($VENV_DIR/bin/python3 --version 2>&1 | awk '{print $2}')${W} ($VENV_DIR)"
-            ;;
-        python39)
-            echo -e "  ${BB}│${W}  ${BOLD}Python:${W}       ${GR}$(python3 --version 2>&1 | awk '{print $2}')${W} (kompiliert)"
-            ;;
-    esac
+    echo -e "  ${BB}│${W}  ${BOLD}Python:${W}       ${GR}$(/usr/bin/python3 --version 2>&1 | awk '{print $2}')${W} (System, openWB-eigenes venv)"
 
     echo -e "  ${BB}│${W}  ${BOLD}Post-Update:${W}  ${GR}installiert${W}"
     echo -e "  ${BB}├─────────────────────────────────────────────────────────┤${W}"
@@ -1763,6 +1349,10 @@ do_final_check() {
     echo -e "  ${BB}└─────────────────────────────────────────────────────────┘${W}"
     echo ""
 
+    if [ "${DRY_RUN:-0}" = "1" ]; then
+        log_dryrun "System würde in 10 Sekunden neu gestartet"
+        return 0
+    fi
     sleep 10
     log "Reboote System..."
     sync
@@ -1774,7 +1364,7 @@ do_final_check() {
 # ============================================================================
 do_patches_mode() {
     if [ ! -d "$OPENWB_DIR" ]; then
-        log_error "OpenWB ist noch nicht installiert! Bitte zuerst Option 1, 2 oder 3 ausführen."
+        log_error "OpenWB ist noch nicht installiert! Bitte zuerst die Installation (Option 1 / --install) ausführen."
         return 1
     fi
 
@@ -1824,7 +1414,7 @@ ensure_repo() {
     if [ -d "$REPO_DIR" ]; then
         cd "$REPO_DIR"
         git pull --ff-only 2>/dev/null || git reset --hard origin/main 2>/dev/null || true
-        if [ -f "$REPO_DIR/requirements.txt" ]; then
+        if [ -f "$REPO_DIR/lib/menu.sh" ]; then
             return 0
         fi
         log_warning "Repository vorhanden aber unvollständig, klone neu..."
@@ -1843,7 +1433,7 @@ ensure_repo() {
 }
 
 verify_repo() {
-    if [ ! -d "$REPO_DIR/.git" ] || [ ! -f "$REPO_DIR/requirements.txt" ]; then
+    if [ ! -d "$REPO_DIR/.git" ] || [ ! -f "$REPO_DIR/lib/menu.sh" ]; then
         log_error "Repository nicht gefunden oder unvollständig: $REPO_DIR"
         log_error "Bitte erneut starten oder manuell klonen:"
         log_error "  git clone https://github.com/Xerolux/openwb-trixie.git $REPO_DIR"
@@ -1873,12 +1463,31 @@ show_status() {
 
     echo -e "  ${BB}├─────────────────────────────────────────────────────────────┤${W}"
     echo -e "  ${BB}│${W}  ${BOLD}Python / venv:${W}"
-
-    if [ -d "$VENV_DIR" ]; then
-        echo -e "  ${BB}│${W}    ${GR}venv:${W}     ${BG}$($VENV_DIR/bin/python3 --version 2>&1 | awk '{print $2}')${W} ($VENV_DIR)"
-        echo -e "  ${BB}│${W}    ${GR}System:${W}   $(python3 --version 2>&1 | awk '{print $2}')"
+    echo -e "  ${BB}│${W}    ${GR}System:${W}   $(/usr/bin/python3 --version 2>&1 | awk '{print $2}') (/usr/bin/python3)"
+    # openWB bringt sein eigenes venv mit (.venvs/env.XXXXXXXX, Symlink .venv)
+    local owb_venv rpi_pin rpi_wheel
+    owb_venv=$(readlink -f "$OPENWB_DIR/.venv" 2>/dev/null || true)
+    if [ -n "$owb_venv" ] && [ -x "$owb_venv/bin/python3" ]; then
+        echo -e "  ${BB}│${W}    ${GR}openWB:${W}    ${BG}$("$owb_venv/bin/python3" --version 2>&1 | awk '{print $2}')${W} ($(basename "$owb_venv"))"
     else
-        echo -e "  ${BB}│${W}    ${RED}venv nicht gefunden${W}"
+        echo -e "  ${BB}│${W}    ${BY}openWB-venv noch nicht erstellt${W} (entsteht beim Start von openwb2)"
+    fi
+    if ot_rpi_gpio_needs_wheel; then
+        rpi_pin=""
+        # Pin nur lokal ermitteln - ohne openWB-Installation kein Netzwerkzugriff im Status
+        if [ -f "$OPENWB_DIR/requirements-raspberrypi.txt" ]; then
+            rpi_pin=$(ot_rpi_gpio_pin || true)
+        fi
+        if [ -z "$rpi_pin" ]; then
+            echo -e "  ${BB}│${W}    ${BY}Wheels:${W}     RPi.GPIO-Wheel wird bei der Installation gebaut${W}"
+        else
+            rpi_wheel=$(ot_rpi_gpio_wheel "$rpi_pin")
+            if [ -n "$rpi_wheel" ]; then
+                echo -e "  ${BB}│${W}    ${GR}Wheels:${W}     ${BG}$(basename "$rpi_wheel")${W} (/opt/openwb-wheels)"
+            else
+                echo -e "  ${BB}│${W}    ${RED}Wheels:${W}     RPi.GPIO $rpi_pin: Wheel fehlt${W} (erstellt der Boot-Service)"
+            fi
+        fi
     fi
 
     echo -e "  ${BB}├─────────────────────────────────────────────────────────────┤${W}"
@@ -1886,9 +1495,10 @@ show_status() {
 
     local current_build
     if [ -d "$REPO_DIR/.git" ]; then
-        current_build=$(git -C "$REPO_DIR" rev-parse --short HEAD 2>/dev/null)
+        current_build=$(git -C "$REPO_DIR" rev-parse --short HEAD 2>/dev/null || true)
     elif [ -d "$SCRIPT_DIR/.git" ]; then
-        current_build=$(git -C "$SCRIPT_DIR" rev-parse --short HEAD 2>/dev/null)
+        #Repo kann einem anderen Benutzer gehören ("dubious ownership") - dann Build-ID fallen lassen
+        current_build=$(git -C "$SCRIPT_DIR" -c safe.directory="$SCRIPT_DIR" rev-parse --short HEAD 2>/dev/null || true)
     fi
     current_build="${current_build:-${BUILD_ID:-?}}"
 
@@ -1948,10 +1558,6 @@ show_status() {
     echo -e "  ${BB}├─────────────────────────────────────────────────────────────┤${W}"
     echo -e "  ${BB}│${W}  ${BOLD}Boot-Service:${W}  $(systemctl is-active openwb-trixie-boot.service 2>/dev/null || echo "?")"
 
-    local pip3_status="fehlt"
-    [ -f /usr/local/bin/pip3 ] && head -1 /usr/local/bin/pip3 2>/dev/null | grep -q openwb-venv && pip3_status="aktiv"
-    echo -e "  ${BB}│${W}  ${BOLD}pip3-Wrapper:${W}  ${pip3_status}"
-
     local post_update_status="fehlt"
     [ -f "$OPENWB_DIR/data/config/post-update.sh" ] && post_update_status="installiert"
     echo -e "  ${BB}│${W}  ${BOLD}Post-Update:${W}   ${post_update_status}"
@@ -1992,7 +1598,7 @@ main() {
     fi
 
     local USE_WHIPTAIL=1
-    if ensure_whiptail; then
+    if [ "${DRY_RUN:-0}" != "1" ] && ensure_whiptail; then
         USE_WHIPTAIL=0
     fi
 
@@ -2000,6 +1606,10 @@ main() {
     log "Architektur: $(uname -m)$(is_raspberry_pi && echo ' (Raspberry Pi)' || true)"
 
     # Repository bereitstellen (fuer Patches + Tools)
+    if [ "${DRY_RUN:-0}" = "1" ] && [ ! -d "$SCRIPT_DIR/patches" ]; then
+        log_dryrun "Repository würde nach $REPO_DIR geklont - Dry-Run hier beendet"
+        exit 0
+    fi
     ensure_repo
 
     while [ -z "$MODE" ]; do
@@ -2013,11 +1623,11 @@ main() {
         fi
         case "$choice" in
             quit) echo "Tschüss!"; exit 0 ;;
-            venv|python39|python314) MODE="$choice" ;;
+            install|venv) MODE="install" ;;
             patches)
                 if [ ! -d "$OPENWB_DIR" ]; then
                     if [ $USE_WHIPTAIL -eq 0 ]; then
-                        whiptail --title "Fehler" --msgbox "OpenWB ist noch nicht installiert!\nBitte zuerst Option 1, 2 oder 3 ausführen." 10 55
+                        whiptail --title "Fehler" --msgbox "OpenWB ist noch nicht installiert!\nBitte zuerst Option 1 (openWB installieren) ausführen." 10 55
                     else
                         log_error "OpenWB ist noch nicht installiert!"
                     fi
@@ -2043,7 +1653,7 @@ main() {
             tools)
                 if [ ! -d "$OPENWB_DIR" ]; then
                     if [ $USE_WHIPTAIL -eq 0 ]; then
-                        whiptail --title "Fehler" --msgbox "OpenWB ist noch nicht installiert!\nBitte zuerst Option 1, 2 oder 3 ausführen." 10 55
+                        whiptail --title "Fehler" --msgbox "OpenWB ist noch nicht installiert!\nBitte zuerst Option 1 (openWB installieren) ausführen." 10 55
                     else
                         log_error "OpenWB ist noch nicht installiert!"
                     fi
@@ -2058,7 +1668,7 @@ main() {
             legacy_wallbox)
                 if [ ! -d "$OPENWB_DIR" ]; then
                     if [ $USE_WHIPTAIL -eq 0 ]; then
-                        whiptail --title "Fehler" --msgbox "OpenWB ist noch nicht installiert!\nBitte zuerst Option 1, 2 oder 3 ausführen." 10 55
+                        whiptail --title "Fehler" --msgbox "OpenWB ist noch nicht installiert!\nBitte zuerst Option 1 (openWB installieren) ausführen." 10 55
                     else
                         log_error "OpenWB ist noch nicht installiert!"
                     fi
@@ -2109,13 +1719,17 @@ main() {
         exit 0
     fi
 
-    # Als openwb-User ausführen
-    run_as_openwb_user
+    # Als openwb-User ausführen (legt ggf. Benutzer + Sudoers an)
+    if [ "${DRY_RUN:-0}" = "1" ]; then
+        log_dryrun "Benutzer '$OPENWB_USER' würde angelegt/geprüft, Installer würde als '$OPENWB_USER' laufen"
+    else
+        run_as_openwb_user
+    fi
     run_preflight_checks
 
     # ── Schritt 1: System aktualisieren ──
     run_step "Schritt 1/8: System aktualisieren" true
-    recover_dpkg_if_needed
+    run_cmd recover_dpkg_if_needed
     run_cmd sudo apt update
     run_cmd sudo DEBIAN_FRONTEND=noninteractive apt upgrade -y
 
@@ -2124,25 +1738,21 @@ main() {
 
     # ── Schritt 3: Build-Abhängigkeiten ──
     run_step "Schritt 3/8: Abhängigkeiten installieren" true
-    recover_dpkg_if_needed
+    run_cmd recover_dpkg_if_needed
+    # openWB installiert seine Systempakete selbst (runs/install_packages.sh).
+    # Hier steht nur, was dieser Installer und das openWB-venv auf Trixie brauchen:
     run_cmd sudo DEBIAN_FRONTEND=noninteractive apt install -y \
-        swig build-essential python3-dev python3-pip python3-venv \
-        pkg-config libffi-dev libxml2-dev libxslt1-dev zlib1g-dev \
-        git curl wget usbutils inotify-tools \
+        python3 python3-venv python3-pip \
+        git curl wget whiptail usbutils inotify-tools \
         apache2 libapache2-mod-php php php-gd php-curl php-xml php-json \
         mosquitto mosquitto-clients openssh-server
 
     if is_arm_arch && is_raspberry_pi; then
         run_cmd sudo DEBIAN_FRONTEND=noninteractive apt install -y dnsmasq 2>/dev/null || true
-    fi
-
-    if is_arm_arch && is_raspberry_pi; then
         run_cmd sudo DEBIAN_FRONTEND=noninteractive apt install -y libgpiod-dev 2>/dev/null || true
-        if apt-cache show liblgpio-dev >/dev/null 2>&1; then
-            run_cmd sudo DEBIAN_FRONTEND=noninteractive apt install -y liblgpio-dev
-        fi
-        if apt-cache show python3-rpi-lgpio >/dev/null 2>&1; then
-            run_cmd sudo DEBIAN_FRONTEND=noninteractive apt install -y python3-rpi-lgpio
+        # 64-bit Raspberry Pi: RPi.GPIO-Wheel lokal bauen (lib/openwb-runtime.sh)
+        if [ "$(uname -m)" = "aarch64" ]; then
+            run_cmd sudo DEBIAN_FRONTEND=noninteractive apt install -y gcc python3-dev
         fi
     fi
     log_success "Abhängigkeiten installiert"
@@ -2162,30 +1772,21 @@ main() {
     run_step "Schritt 6/8: PHP konfigurieren" configure_php
 
     # ── Schritt 7: Python ──
-    case "$MODE" in
-        venv)
-            run_step "Schritt 7/8: Python venv erstellen" do_python_venv
-            ;;
-        python39)
-            run_step "Schritt 7/8: Python 3.9.25 kompilieren" do_python_39
-            ;;
-        python314)
-            run_step "Schritt 7/8: Python 3.14.4 kompilieren + venv" do_python_314
-            ;;
-    esac
+    run_step "Schritt 7/8: Python-Umgebung (openWB-eigenes venv)" do_python_env
 
     # ── Schritt 8: OpenWB ──
+    # Alle Aktionen über run_cmd: so bleibt auch dieser Schritt im Dry-Run trocken
     run_step "Schritt 8/8: OpenWB installieren + patches" true
-    do_openwb_install
-    do_runtime_patches
-    ensure_pip3_wrapper
-    fix_openwb_homedir
-    install_boot_service
-    do_post_update_hook
-    install_motd
+    run_cmd do_openwb_install
+    run_cmd do_runtime_patches
+    run_cmd ot_cleanup_legacy_venv
+    run_cmd fix_openwb_homedir
+    run_cmd install_boot_service
+    run_cmd do_post_update_hook
+    run_cmd install_motd
 
     # Bereits aktivierte Feature-Patches anwenden (ohne Menü)
-    patches_apply_enabled
+    run_cmd patches_apply_enabled
 
     # Services starten
     log "Starte Services..."
