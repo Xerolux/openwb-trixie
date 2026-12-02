@@ -26,15 +26,22 @@ jobs:
           bash install.sh --diagnose >/dev/null
           # Dry-Run darf nichts ändern (kein Benutzer, kein /opt, kein Reboot)
           bash install.sh --install --non-interactive --dry-run >/dev/null
-          test ! -e /opt/openwb-trixie
-          test ! -e /opt/openwb-wheels
-          ! id openwb >/dev/null 2>&1
+          for p in /opt/openwb-trixie /opt/openwb-wheels /opt/openwb-patches; do
+            if [ -e "$p" ]; then echo "FEHLER: Dry-Run hat $p angelegt"; exit 1; fi
+          done
+          if id openwb >/dev/null 2>&1; then
+            echo "FEHLER: Dry-Run hat den Benutzer openwb angelegt"; exit 1
+          fi
           # alte Optionen melden ihren Wegfall
-          ! bash install.sh --python39 >/dev/null 2>&1
-          ! bash install.sh --python314 >/dev/null 2>&1
+          for opt in --python39 --python314; do
+            if bash install.sh "$opt" >/dev/null 2>&1; then
+              echo "FEHLER: $opt sollte abbrechen"; exit 1
+            fi
+          done
       - name: Runtime library (Sandbox)
         run: |
           # Bibliothek ohne openWB-Installation: muss sauber "nichts zu tun" melden
           OPENWB_DIR=/nonexistent bash openwb-trixie-boot.sh | grep -q "nichts zu tun"
       - name: Report matrix arch
-        run: echo "Simulated target architecture: ${{ matrix.arch }}"
+        run: |
+          echo "Simulated target architecture: ${{ matrix.arch }}"
