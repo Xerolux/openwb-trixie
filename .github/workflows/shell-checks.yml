@@ -21,7 +21,7 @@ jobs:
         run: |
           set -euo pipefail
           find . -maxdepth 1 -type f -name '*.sh' -print0 > scripts.lst
-          find lib patches tools -type f -name '*.sh' -print0 >> scripts.lst
+          find lib patches tools tests -type f -name '*.sh' -print0 >> scripts.lst
           sort -z -o scripts.lst scripts.lst
           echo "Geprüfte Skripte:" && tr '\0' '\n' < scripts.lst
 

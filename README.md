@@ -317,6 +317,19 @@ Umgebungsvariablen:
 | `openwb_legacy_wallboxes_evcc_optimized/` | Legacy Wallbox Module (experimentell) |
 | `legacy/` | veraltete Skripte (eigenes venv / Python 3.9), nicht mehr verwenden |
 
+## Tests
+
+Unter `tests/` liegen Sandkästen, die nichts am System verändern (gefaktes `sudo`, tempfile):
+Die openWB-Dateien kommen dafür von GitHub (master) oder aus `OPENWB_CORE_DIR=/pfad/zu/openWB`.
+
+```bash
+bash tests/legacy_config_test.sh   # Legacy-Module: Konfiguration so aufbauen wie openWB (Issue #14)
+bash tests/legacy_patch_test.sh    # Patch-Skripte 08–10: frisch, veraltet, aktuell, Revert
+bash tests/patches_test.sh         # Patch 01 + 02 gegen echte openWB-Dateien
+```
+
+Die CI führt alle drei bei jedem Push aus.
+
 ## Hinweis / Disclaimer
 
 Dieses Projekt ist ein **inoffizielles, Community-basiertes Projekt** und steht in **keinerlei Verbindung** zum openWB-Projekt oder dessen Entwicklern.
