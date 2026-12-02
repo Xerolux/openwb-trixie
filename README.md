@@ -151,6 +151,17 @@ umgebogen (Unit-Dateien umgeschrieben, Pins aus `requirements.txt` entfernt,
 openWB-Dateien aus Git wieder her (Unit-Dateien wieder als Symlink auf die openWB-Vorlagen,
 `requirements.txt` mit Pins). openWB baut danach sein eigenes venv.
 
+**Bestehende Installation umstellen** (auch von jedem anderen Stand): `switch_existing_install.sh`
+richtet nur Boot-Service, Hook und Patches ein – ohne die System-Schritte des Installers
+(apt upgrade, Locale/Zeitzone, GPIO) und ohne Neustart:
+
+```bash
+sudo -u openwb -H bash switch_existing_install.sh                      # Boot-Service + Hook
+sudo -u openwb -H bash switch_existing_install.sh force-secondary-update   # + Patches
+sudo systemctl restart openwb2                                          # gepatchten Code laden
+journalctl -u openwb-trixie-boot --no-pager                              # Log
+```
+
 Das alte venv bleibt erhalten und wird nur noch gemeldet – entfernen mit:
 
 ```bash
@@ -306,6 +317,7 @@ Umgebungsvariablen:
 | `lib/openwb-runtime.sh` | Laufzeit-Bibliothek: Wheels, Bereinigung, Patches (Boot-Service, Hook, Installer) |
 | `openwb-trixie-boot.sh` | Boot-Skript (`openwb-trixie-boot.service`, läuft vor openwb2) |
 | `openwb_post_update_hook.sh` | manuell nach Updates: Laufzeit-Checks + Service-Neustart |
+| `switch_existing_install.sh` | bestehende openWB-Installation umstellen (Boot-Service/Hook/Patches, ohne Neuinstallation) |
 | `lib/menu.sh` | whiptail/text Menülogik |
 | `lib/bubbletea_menu.go` | Natives Bubble Tea Menü |
 | `lib/openwb-motd.sh` | Status-Anzeige beim Login (`openwb-status`) |
