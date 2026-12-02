@@ -80,3 +80,16 @@ jobs:
           if [ -n "$(git -C "$GITHUB_WORKSPACE" status --porcelain)" ]; then
             echo "FEHLER: Dry-Run hat das Repository verändert"; git -C "$GITHUB_WORKSPACE" status; exit 1
           fi
+
+  # Legacy-Wallbox-Module: Konfiguration so aufbauen wie openWB es tut (Issue #14)
+  # und die Patch-Skripte dafür. Volle Historie, damit der Stand auf main verglichen wird.
+  legacy-modules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Legacy module tests
+        run: |
+          bash tests/legacy_config_test.sh
+          bash tests/legacy_patch_test.sh

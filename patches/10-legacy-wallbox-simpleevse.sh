@@ -13,7 +13,16 @@ PATCH_ID="legacy-wallbox-simpleevse"
 PATCH_NAME="SimpleEVSE WiFi Legacy evcc-geprüft"
 PATCH_DESC="SimpleEVSE WiFi HTTP-API, setStatus/setCurrent, best-effort Phasen"
 PATCH_MODULE="legacy_simpleevse_evcc"
+# Marker aus früheren Versionen (wurde an chargepoint_module.py angehängt); wird
+# beim Vergleich installierter Dateien ignoriert.
 PATCH_MARKER="# openwb-trixie-patch: legacy-wallbox-simpleevse"
+
+# Die Logik ab hier ist in 08/09/10 identisch (immer alle drei ändern).
+# Installation per Kopieren der .py-Dateien aus dem Repo in openWB.
+# "aktiv" = jede .py-Datei aus dem Repo ist unverändert installiert. So wird eine
+# geänderte Repo-Version (z.B. ein Fix in config.py) beim nächsten Apply neu
+# installiert (Installer/Patch-Menü, bzw. der Boot-Service vor openwb2), statt
+# wegen eines alten Markers übersprungen zu werden.
 
 _repo_base() {
     local base
@@ -34,7 +43,6 @@ _repo_base() {
         echo "/home/openwb/openwb-trixie"
         return 0
     fi
-    echo ""
     return 1
 }
 
@@ -45,40 +53,58 @@ patch_meta() {
     echo "module: $PATCH_MODULE"
 }
 
+# setzt PATCH_SRC (Repo) und PATCH_DST (openWB); Rückgabe 1, wenn das Repo fehlt
+_patch_dirs() {
+    local repo
+    repo=$(_repo_base) || return 1
+    PATCH_SRC="$repo/openwb_legacy_wallboxes_evcc_optimized/packages/modules/chargepoints/$PATCH_MODULE"
+    PATCH_DST="${OPENWB_DIR:-/var/www/html/openWB}/packages/modules/chargepoints/$PATCH_MODULE"
+    [ -d "$PATCH_SRC" ]
+}
+
+# Namen der installierten Dateien, die fehlen oder von der Repo-Quelle abweichen
+_patch_outdated_files() {
+    local f name
+    for f in "$PATCH_SRC"/*.py; do
+        [ -f "$f" ] || continue
+        name="$(basename "$f")"
+        if [ ! -f "$PATCH_DST/$name" ]; then
+            echo "$name"
+            continue
+        fi
+        # alten Marker aus früheren Versionen vor dem Vergleich entfernen
+        if ! diff -q <(grep -v -F "$PATCH_MARKER" "$PATCH_DST/$name") "$f" >/dev/null 2>&1; then
+            echo "$name"
+        fi
+    done
+}
+
 patch_check() {
-    local target="${OPENWB_DIR:-/var/www/html/openWB}/packages/modules/chargepoints/$PATCH_MODULE/chargepoint_module.py"
-    [ -f "$target" ] && grep -q "$PATCH_MARKER" "$target" 2>/dev/null
+    _patch_dirs || return 1
+    [ -d "$PATCH_DST" ] || return 1
+    [ -z "$(_patch_outdated_files)" ]
 }
 
 patch_apply() {
-    local owb="${OPENWB_DIR:-/var/www/html/openWB}"
-    local target_dir="$owb/packages/modules/chargepoints/$PATCH_MODULE"
-    local repo
-    repo=$(_repo_base)
-    if [ -z "$repo" ]; then
-        echo "  FEHLER: Repository nicht gefunden (Quell-Dateien fuer $PATCH_MODULE)"
+    local f outdated
+    if ! _patch_dirs; then
+        echo "  FEHLER: Quell-Dateien fuer $PATCH_MODULE nicht gefunden (Repository openwb-trixie)"
         return 1
     fi
-    local src_dir="$repo/openwb_legacy_wallboxes_evcc_optimized/packages/modules/chargepoints/$PATCH_MODULE"
-    if [ ! -d "$src_dir" ]; then
-        echo "  FEHLER: Quell-Verzeichnis nicht gefunden: $src_dir"
-        return 1
-    fi
-
-    sudo mkdir -p "$target_dir"
-
-    for f in "$src_dir"/*.py; do
-        [ -f "$f" ] || continue
-        sudo cp "$f" "$target_dir/$(basename "$f")"
-    done
-
-    local module_file="$target_dir/chargepoint_module.py"
-    if [ -f "$module_file" ] && ! grep -q "$PATCH_MARKER" "$module_file"; then
-        echo "$PATCH_MARKER" | sudo tee -a "$module_file" > /dev/null
-    fi
-
     if patch_check; then
-        echo "  OK: $PATCH_NAME installiert ($target_dir)"
+        echo "  Bereits installiert: $PATCH_NAME"
+        return 0
+    fi
+    outdated="$(_patch_outdated_files | tr '\n' ' ')"
+    echo "  Installiere $PATCH_NAME nach $PATCH_DST"
+    [ -d "$PATCH_DST" ] && echo "  Aktualisiert: $outdated"
+    sudo mkdir -p "$PATCH_DST"
+    for f in "$PATCH_SRC"/*.py; do
+        [ -f "$f" ] || continue
+        sudo cp "$f" "$PATCH_DST/$(basename "$f")"
+    done
+    if patch_check; then
+        echo "  OK: $PATCH_NAME installiert ($PATCH_DST)"
         return 0
     else
         echo "  FEHLER: Installation konnte nicht verifiziert werden"
@@ -87,10 +113,9 @@ patch_apply() {
 }
 
 patch_revert() {
-    local target_dir="${OPENWB_DIR:-/var/www/html/openWB}/packages/modules/chargepoints/$PATCH_MODULE"
-    if [ -d "$target_dir" ]; then
-        sudo rm -rf "$target_dir"
-        echo "  Revert OK: $PATCH_NAME entfernt ($target_dir)"
+    if [ -d "${OPENWB_DIR:-/var/www/html/openWB}/packages/modules/chargepoints/$PATCH_MODULE" ]; then
+        sudo rm -rf "${OPENWB_DIR:-/var/www/html/openWB}/packages/modules/chargepoints/$PATCH_MODULE"
+        echo "  Revert OK: $PATCH_NAME entfernt"
     else
         echo "  Revert OK: $PATCH_NAME war nicht installiert"
     fi

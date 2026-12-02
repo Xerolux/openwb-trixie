@@ -21,5 +21,18 @@ class LegacyGoEEvccConfiguration:
         self.allow_phase_switch = allow_phase_switch
 
 class LegacyGoEEvcc(SetupChargepoint[LegacyGoEEvccConfiguration]):
-    def __init__(self, name="go-eCharger Legacy evcc-optimiert", type="legacy_goe_evcc", id=0, configuration=None):
+    def __init__(self,
+                 name: str = "go-eCharger Legacy evcc-optimiert",
+                 type: str = "legacy_goe_evcc",
+                 id: int = 0,
+                 configuration: LegacyGoEEvccConfiguration = None) -> None:
+        # openWB übergibt die Ladepunkt-Konfiguration über dataclass_from_dict(). Das
+        # verschachtelte Dict "configuration" wird nur dann in ein Objekt umgewandelt,
+        # wenn der Parameter diese Typ-Annotation hat (so machen es openWBs eigene
+        # Module). Ohne Annotation bliebe ein Dict stehen und jeder Zugriff wie
+        # self.config.configuration.ip_address scheitert mit
+        # "'dict' object has no attribute 'ip_address'" (Issue #14).
+        # Direkte Aufrufe mit einem Dict fangen wir hier zusätzlich ab.
+        if isinstance(configuration, dict):
+            configuration = LegacyGoEEvccConfiguration(**configuration)
         super().__init__(name, type, id, configuration or LegacyGoEEvccConfiguration())
