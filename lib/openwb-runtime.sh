@@ -480,7 +480,8 @@ ot_main() {
         ot_log "openWB ist nicht installiert - nichts zu tun"
         return 0
     fi
-    ot_log "Laufzeit-Checks vor openwb2 (openWB $(git -C "$OT_OPENWB_DIR" log -1 --format=%h 2>/dev/null || echo '?'))"
+    # git als openwb ausführen: als root verweigert git wegen der Besitzverhältnisse
+    ot_log "Laufzeit-Checks vor openwb2 (openWB $(ot_as_openwb git -C "$OT_OPENWB_DIR" log -1 --format=%h 2>/dev/null || echo '?'))"
     ot_cleanup_legacy_venv || ot_warn "Bereinigung der alten venv-Installation fehlgeschlagen"
     ot_ensure_wheels || ot_warn "lokale Wheels konnten nicht bereitgestellt werden"
     ot_suppress_atreboot_reboot || true
