@@ -82,7 +82,7 @@ show_status() {
 
     if [ -d "$OPENWB_DIR" ]; then
         local owb_ver
-        owb_ver=$(git -C "$OPENWB_DIR" log -1 --format='%h %cs' 2>/dev/null)
+        owb_ver=$(git -c safe.directory="$OPENWB_DIR" -C "$OPENWB_DIR" log -1 --format='%h %cs' 2>/dev/null) || owb_ver=""
         if [ -n "$owb_ver" ]; then
             echo -e "  ${BB}│${W}    ${BOLD}Version:${W}     ${GR}$owb_ver${W}"
         else

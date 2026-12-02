@@ -1531,7 +1531,8 @@ show_status() {
     current_build="${current_build:-${BUILD_ID:-?}}"
 
     local remote_build
-    remote_build=$(git ls-remote --refs https://github.com/Xerolux/openwb-trixie.git HEAD 2>/dev/null | awk '{print substr($1,1,7)}')
+    # ohne Netz darf das Skript nicht enden
+    remote_build=$(git ls-remote --refs https://github.com/Xerolux/openwb-trixie.git HEAD 2>/dev/null | awk '{print substr($1,1,7)}') || remote_build=""
 
     if [ -n "$current_build" ] && [ "$current_build" != "?" ]; then
         echo -e "  ${BB}│${W}    ${BOLD}Installiert:${W}  ${BG}${current_build}${W}"
@@ -1551,7 +1552,9 @@ show_status() {
 
     if [ -d "$OPENWB_DIR" ]; then
         local owb_ver
-        owb_ver=$(git -C "$OPENWB_DIR" log -1 --format='%h %cs' 2>/dev/null)
+        # als root verweigert git im openwb-eigenen Repo (Besitzschutz); --status läuft
+        # auch als root, noch vor dem Benutzerwechsel. Fehler darf das Skript nicht beenden.
+        owb_ver=$(git -c safe.directory="$OPENWB_DIR" -C "$OPENWB_DIR" log -1 --format='%h %cs' 2>/dev/null) || owb_ver=""
         if [ -n "$owb_ver" ]; then
             echo -e "  ${BB}│${W}    ${BOLD}Version:${W}     ${GR}$owb_ver${W}"
         else
